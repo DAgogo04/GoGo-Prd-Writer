@@ -1,0 +1,19 @@
+services:
+  agent:
+    build: ./services/agent
+    environment:
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?set AGENT_INTERNAL_TOKEN in .env}
+    expose:
+      - "8000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      AGENT_URL: http://agent:8000
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?set AGENT_INTERNAL_TOKEN in .env}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - agent
