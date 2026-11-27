@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runAgent } from "./agent-client";
+import { listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument } from "./agent-client";
 
 describe("runAgent", () => {
   it("posts a normalized brief to the configured agent endpoint", async () => {
@@ -32,6 +32,22 @@ describe("runAgent", () => {
     expect(result.status).toBe("awaiting_input");
   });
 
+  it("uploads a source document through the same-origin secret proxy", async () => {
+    const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body });
+      return new Response(JSON.stringify({ id: "doc-1", title: "SEO template", status: "indexed" }), { status: 201 });
+    };
+    const file = new File(["# SEO template\nNo value proposition."], "seo.md", { type: "text/markdown" });
+
+    const result = await uploadDocument(file, fetcher);
+
+    expect(calls[0].url).toBe("/api/agent/documents");
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].body).toBeInstanceOf(FormData);
+    expect(result).toEqual({ id: "doc-1", title: "SEO template", status: "indexed" });
+  });
+
   it("surfaces agent failures instead of treating them as an empty draft", async () => {
     const fetcher: typeof fetch = async () => new Response("Unavailable", { status: 503 });
 
@@ -50,5 +66,30 @@ describe("runAgent", () => {
     await runAgent({ problem: "A", users: "B", metric: "C" }, fetcher);
 
     expect(calls).toEqual(["/api/agent/run"]);
+  });
+
+  it("saves model credentials through the server-only proxy", async () => {
+    const calls: Array<{ url: string; body?: BodyInit | null }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), body: init?.body });
+      return new Response(JSON.stringify({ id: "deepseek-main", kind: "deepseek", model: "deepseek-chat", base_url: "https://api.deepseek.com/v1" }), { status: 201 });
+    };
+
+    await saveProvider({ id: "deepseek-main", kind: "deepseek", model: "deepseek-chat", base_url: "https://api.deepseek.com/v1", api_key: "secret" }, fetcher);
+
+    expect(calls[0].url).toBe("/api/agent/providers");
+    expect(JSON.parse(String(calls[0].body)).api_key).toBe("secret");
+  });
+
+  it("lists only public model configuration", async () => {
+    const fetcher: typeof fetch = async () => new Response(JSON.stringify([{ id: "custom", kind: "custom", model: "company-model", base_url: "https://ai.company.test/v1" }]));
+    const providers = await listProviders(fetcher);
+    expect(providers[0]).not.toHaveProperty("api_key");
+  });
+
+  it("saves and lists user-confirmed preferences", async () => {
+    const fetcher: typeof fetch = async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { id: "p1", text: "No selling points", scope: "seo", confirmed: true } : [{ id: "p1", text: "No selling points", scope: "seo", confirmed: true }]), { status: init?.method === "POST" ? 201 : 200 });
+    expect((await savePreference("No selling points", "seo", fetcher)).confirmed).toBe(true);
+    expect(await listPreferences(fetcher)).toHaveLength(1);
   });
 });

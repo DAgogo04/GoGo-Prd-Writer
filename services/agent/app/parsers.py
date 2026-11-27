@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
 
 
 ParserKind = Literal["local", "llm", "company_api"]
@@ -23,6 +25,8 @@ class ParsedDocument:
 
 class LocalTextParser:
     def parse(self, source: Path) -> ParsedDocument:
+        if source.suffix.lower() == ".docx":
+            return self._parse_docx(source)
         raw = source.read_text(encoding="utf-8")
         if source.suffix.lower() == ".md":
             lines = raw.splitlines()
@@ -35,6 +39,26 @@ class LocalTextParser:
             title=title,
             text=body,
             metadata={"parser": "local", "source_format": source.suffix.lower().removeprefix(".")},
+        )
+
+    def _parse_docx(self, source: Path) -> ParsedDocument:
+        try:
+            with ZipFile(source) as archive:
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+        except (BadZipFile, KeyError, ElementTree.ParseError) as error:
+            raise ValueError("Invalid DOCX document") from error
+        namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        paragraphs = []
+        for paragraph in root.findall(".//w:p", namespace):
+            text = "".join(node.text or "" for node in paragraph.findall(".//w:t", namespace)).strip()
+            if text:
+                paragraphs.append(text)
+        if not paragraphs:
+            raise ValueError("DOCX document contains no readable text")
+        return ParsedDocument(
+            title=paragraphs[0],
+            text="\n".join(paragraphs),
+            metadata={"parser": "local", "source_format": "docx"},
         )
 
 

@@ -7,3 +7,5 @@ __pycache__/
 .env.local
 *.pyc
 *.egg-info/
+data/*.db
+.playwright-cli/

@@ -3,6 +3,10 @@ services:
     build: ./services/agent
     environment:
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?set AGENT_INTERNAL_TOKEN in .env}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?set APP_ENCRYPTION_KEY in .env}
+      PRD_WRITER_DB: /data/prd-writer.db
+    volumes:
+      - prd-data:/data
     expose:
       - "8000"
 
@@ -17,3 +21,6 @@ services:
       - "3000:3000"
     depends_on:
       - agent
+
+volumes:
+  prd-data:

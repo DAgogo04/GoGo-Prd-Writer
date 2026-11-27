@@ -1,4 +1,5 @@
 import json
+import zipfile
 from pathlib import Path
 
 from app.parsers import CompanyApiParser, LlmParser, LocalTextParser, ParserConfig, parser_for
@@ -13,6 +14,23 @@ def test_local_parser_preserves_heading_as_source_metadata(tmp_path: Path):
     assert result.title == "Checkout"
     assert result.text == "Require one-click payment."
     assert result.metadata == {"parser": "local", "source_format": "md"}
+
+
+def test_local_parser_extracts_docx_paragraphs_without_sending_them_to_a_model(tmp_path: Path):
+    source = tmp_path / "feature.docx"
+    document_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+      <w:p><w:r><w:t>SEO Feature Rules</w:t></w:r></w:p>
+      <w:p><w:r><w:t>Do not include selling points.</w:t></w:r></w:p>
+    </w:body></w:document>"""
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("word/document.xml", document_xml)
+
+    result = LocalTextParser().parse(source)
+
+    assert result.title == "SEO Feature Rules"
+    assert result.text == "SEO Feature Rules\nDo not include selling points."
+    assert result.metadata["source_format"] == "docx"
 
 
 def test_company_api_parser_sends_selected_model_and_returns_traceable_text(tmp_path: Path):

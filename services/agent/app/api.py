@@ -1,12 +1,20 @@
 import os
 import secrets
+import tempfile
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.graph import build_prd_graph
-from app.knowledge import KnowledgeBase, KnowledgeDocument
+from app.knowledge import KnowledgeBase, KnowledgeDocument, SQLiteKnowledgeBase
+from app.model_client import OpenAICompatibleClient
+from app.parsers import LocalTextParser
+from app.preferences import PreferenceStore
+from app.provider_registry import ProviderRegistry
+from app.providers import provider_from_payload
 
 
 class RunRequest(BaseModel):
@@ -14,6 +22,8 @@ class RunRequest(BaseModel):
     users: str = ""
     metric: str = ""
     evidence: list[dict[str, Any]] = Field(default_factory=list)
+    template: str = "standard"
+    provider_id: str = ""
 
 
 class DocumentRequest(BaseModel):
@@ -23,10 +33,35 @@ class DocumentRequest(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
 
 
-def create_app(agent_token: str | None = None, knowledge_base: KnowledgeBase | None = None) -> FastAPI:
+class ProviderRequest(BaseModel):
+    id: str
+    kind: str = "custom"
+    model: str
+    api_key: str
+    base_url: str = ""
+
+
+class PreferenceRequest(BaseModel):
+    text: str
+    scope: str = "global"
+    confirmed: bool = True
+
+
+def create_app(
+    agent_token: str | None = None,
+    knowledge_base: KnowledgeBase | None = None,
+    provider_registry: ProviderRegistry | None = None,
+    model_client: OpenAICompatibleClient | None = None,
+    preference_store: PreferenceStore | None = None,
+) -> FastAPI:
     app = FastAPI(title="PRD Writer Agent", version="0.1.0")
     prd_graph = build_prd_graph()
-    knowledge = knowledge_base or KnowledgeBase()
+    database = Path(os.getenv("PRD_WRITER_DB", "data/prd-writer.db"))
+    knowledge = knowledge_base or SQLiteKnowledgeBase(database)
+    encryption_key = os.getenv("APP_ENCRYPTION_KEY", "")
+    registry = provider_registry or (ProviderRegistry(database, encryption_key) if encryption_key else None)
+    generator = model_client or OpenAICompatibleClient()
+    preferences = preference_store or PreferenceStore(database)
     configured_token = agent_token or os.getenv("AGENT_INTERNAL_TOKEN")
 
     def require_internal_token(x_internal_token: str | None = Header(default=None)) -> None:
@@ -44,12 +79,91 @@ def create_app(agent_token: str | None = None, knowledge_base: KnowledgeBase | N
         state = request.model_dump()
         if not state["evidence"]:
             state["evidence"] = knowledge.search(state["problem"])
-        return dict(prd_graph.invoke(state))
+        known_preferences = preferences.confirmed()
+        state["evidence"].extend(
+            {"id": f"memory:{item['id']}", "text": str(item["text"]), "title": f"Preference ({item['scope']})"}
+            for item in known_preferences
+        )
+        result = dict(prd_graph.invoke(state))
+        if result.get("status") == "review_required" and request.provider_id:
+            if not registry:
+                raise HTTPException(status_code=503, detail="Provider encryption is not configured")
+            try:
+                provider = registry.get(request.provider_id)
+            except KeyError as error:
+                raise HTTPException(status_code=404, detail="Provider not found") from error
+            try:
+                result["draft"] = generator.generate(provider, state, request.template)
+            except Exception as error:
+                raise HTTPException(status_code=502, detail=f"Model provider request failed: {error}") from error
+        return result
 
     @app.post("/v1/documents", status_code=201)
     def index_document(request: DocumentRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
         knowledge.upsert(KnowledgeDocument(**request.model_dump()))
         return {"id": request.id, "status": "indexed"}
+
+    @app.post("/v1/documents/upload", status_code=201)
+    async def upload_document(
+        file: UploadFile = File(...),
+        _: None = Depends(require_internal_token),
+    ) -> dict[str, str]:
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in {".md", ".txt", ".docx"}:
+            raise HTTPException(status_code=415, detail="Only Markdown, text, and DOCX files are supported")
+        content = await file.read(5 * 1024 * 1024 + 1)
+        if len(content) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="File exceeds the 5 MB limit")
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temporary:
+                temporary.write(content)
+                temp_path = Path(temporary.name)
+            parsed = LocalTextParser().parse(temp_path)
+        finally:
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+        document_id = str(uuid4())
+        knowledge.upsert(
+            KnowledgeDocument(
+                id=document_id,
+                title=parsed.title,
+                text=parsed.text,
+                metadata=parsed.metadata,
+            )
+        )
+        return {"id": document_id, "title": parsed.title, "status": "indexed"}
+
+    @app.get("/v1/providers")
+    def list_providers(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:
+        if not registry:
+            raise HTTPException(status_code=503, detail="Provider encryption is not configured")
+        return registry.list_public()
+
+    @app.post("/v1/providers", status_code=201)
+    def save_provider(request: ProviderRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
+        if not registry:
+            raise HTTPException(status_code=503, detail="Provider encryption is not configured")
+        try:
+            config = provider_from_payload(request.model_dump())
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        registry.save(request.id, config)
+        return {"id": request.id, **config.public_dict()}
+
+    @app.get("/v1/preferences")
+    def list_preferences(_: None = Depends(require_internal_token)) -> list[dict[str, object]]:
+        return preferences.confirmed()
+
+    @app.post("/v1/preferences", status_code=201)
+    def save_preference(request: PreferenceRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
+        if not request.text.strip():
+            raise HTTPException(status_code=422, detail="Preference text is required")
+        return preferences.save(request.text, request.scope, request.confirmed)
+
+    @app.delete("/v1/preferences/{preference_id}", status_code=204)
+    def delete_preference(preference_id: str, _: None = Depends(require_internal_token)) -> None:
+        preferences.delete(preference_id)
 
     return app
 

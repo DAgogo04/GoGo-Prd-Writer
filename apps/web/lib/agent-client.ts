@@ -2,6 +2,8 @@ export type AgentBrief = {
   problem: string;
   users: string;
   metric: string;
+  template?: string;
+  provider_id?: string;
 };
 
 export type AgentResult = {
@@ -11,6 +13,11 @@ export type AgentResult = {
   draft?: string;
   evidence_ids?: string[];
 };
+
+export type UploadedDocument = { id: string; title: string; status: "indexed" };
+export type ProviderPublic = { id: string; kind: string; model: string; base_url: string };
+export type ProviderInput = ProviderPublic & { api_key: string };
+export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
 
 export async function runAgent(
   brief: AgentBrief,
@@ -26,8 +33,54 @@ export async function runAgent(
       users: brief.users.trim(),
       metric: brief.metric.trim(),
       evidence: [],
+      ...(brief.template ? { template: brief.template } : {}),
+      ...(brief.provider_id ? { provider_id: brief.provider_id } : {}),
     }),
   });
   if (!response.ok) throw new Error(`Agent request failed (${response.status})`);
   return (await response.json()) as AgentResult;
+}
+
+export async function uploadDocument(
+  file: File,
+  fetcher: typeof fetch = fetch,
+  endpoint = "/api/agent/documents",
+): Promise<UploadedDocument> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetcher(endpoint, { method: "POST", body: formData });
+  if (!response.ok) throw new Error(`Document upload failed (${response.status})`);
+  return (await response.json()) as UploadedDocument;
+}
+
+export async function listProviders(fetcher: typeof fetch = fetch): Promise<ProviderPublic[]> {
+  const response = await fetcher("/api/agent/providers", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Provider request failed (${response.status})`);
+  return (await response.json()) as ProviderPublic[];
+}
+
+export async function saveProvider(provider: ProviderInput, fetcher: typeof fetch = fetch): Promise<ProviderPublic> {
+  const response = await fetcher("/api/agent/providers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(provider),
+  });
+  if (!response.ok) throw new Error(`Provider save failed (${response.status})`);
+  return (await response.json()) as ProviderPublic;
+}
+
+export async function listPreferences(fetcher: typeof fetch = fetch): Promise<Preference[]> {
+  const response = await fetcher("/api/agent/preferences", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Memory request failed (${response.status})`);
+  return (await response.json()) as Preference[];
+}
+
+export async function savePreference(text: string, scope: string, fetcher: typeof fetch = fetch): Promise<Preference> {
+  const response = await fetcher("/api/agent/preferences", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, scope, confirmed: true }),
+  });
+  if (!response.ok) throw new Error(`Memory save failed (${response.status})`);
+  return (await response.json()) as Preference;
 }
