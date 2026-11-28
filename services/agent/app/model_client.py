@@ -35,3 +35,12 @@ class OpenAICompatibleClient:
         )
         response.raise_for_status()
         return str(response.json()["choices"][0]["message"]["content"])
+
+    def verify(self, provider: ProviderConfig) -> None:
+        response = self._post(
+            f"{provider.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
+            json={"model": provider.model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1},
+            timeout=20,
+        )
+        response.raise_for_status()

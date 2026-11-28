@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deletePreference, listHistory, listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument } from "./agent-client";
+import { deletePreference, listHistory, listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument, verifyProvider } from "./agent-client";
 
 describe("runAgent", () => {
   it("posts a normalized brief to the configured agent endpoint", async () => {
@@ -85,6 +85,19 @@ describe("runAgent", () => {
     const fetcher: typeof fetch = async () => new Response(JSON.stringify([{ id: "custom", kind: "custom", model: "company-model", base_url: "https://ai.company.test/v1" }]));
     const providers = await listProviders(fetcher);
     expect(providers[0]).not.toHaveProperty("api_key");
+  });
+
+  it("verifies a saved provider through the same-origin proxy", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response(JSON.stringify({ id: "deepseek-main", verified: true, active: true }), { status: 200 });
+    };
+
+    const provider = await verifyProvider("deepseek-main", fetcher);
+
+    expect(calls).toEqual([{ url: "/api/agent/providers/deepseek-main/verify", method: "POST" }]);
+    expect(provider.active).toBe(true);
   });
 
   it("saves and lists user-confirmed preferences", async () => {

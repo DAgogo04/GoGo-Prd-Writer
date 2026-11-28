@@ -15,7 +15,7 @@ export type AgentResult = {
 };
 
 export type UploadedDocument = { id: string; title: string; status: "indexed" };
-export type ProviderPublic = { id: string; kind: string; model: string; base_url: string };
+export type ProviderPublic = { id: string; kind: string; model: string; base_url: string; purpose?: "chat" | "embedding"; verified?: boolean; active?: boolean };
 export type ProviderInput = ProviderPublic & { api_key: string };
 export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
 export type HistoryItem = { id: string; problem: string; draft: string; status: string; template: string; created_at: string };
@@ -67,6 +67,12 @@ export async function saveProvider(provider: ProviderInput, fetcher: typeof fetc
     body: JSON.stringify(provider),
   });
   if (!response.ok) throw new Error(`Provider save failed (${response.status})`);
+  return (await response.json()) as ProviderPublic;
+}
+
+export async function verifyProvider(id: string, fetcher: typeof fetch = fetch): Promise<ProviderPublic> {
+  const response = await fetcher(`/api/agent/providers/${encodeURIComponent(id)}/verify`, { method: "POST" });
+  if (!response.ok) throw new Error(`Provider verification failed (${response.status})`);
   return (await response.json()) as ProviderPublic;
 }
 

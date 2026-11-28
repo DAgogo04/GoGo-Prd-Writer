@@ -40,6 +40,7 @@ class ProviderRequest(BaseModel):
     model: str
     api_key: str
     base_url: str = ""
+    purpose: str = "chat"
 
 
 class PreferenceRequest(BaseModel):
@@ -150,13 +151,13 @@ def create_app(
         return {"id": document_id, "title": parsed.title, "status": "indexed"}
 
     @app.get("/v1/providers")
-    def list_providers(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:
+    def list_providers(_: None = Depends(require_internal_token)) -> list[dict[str, object]]:
         if not registry:
             raise HTTPException(status_code=503, detail="Provider encryption is not configured")
         return registry.list_public()
 
     @app.post("/v1/providers", status_code=201)
-    def save_provider(request: ProviderRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
+    def save_provider(request: ProviderRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
         if not registry:
             raise HTTPException(status_code=503, detail="Provider encryption is not configured")
         try:
@@ -164,7 +165,20 @@ def create_app(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         registry.save(request.id, config)
-        return {"id": request.id, **config.public_dict()}
+        return next(item for item in registry.list_public() if item["id"] == request.id)
+
+    @app.post("/v1/providers/{provider_id}/verify")
+    def verify_provider(provider_id: str, _: None = Depends(require_internal_token)) -> dict[str, object]:
+        if not registry:
+            raise HTTPException(status_code=503, detail="Provider encryption is not configured")
+        try:
+            provider = registry.get(provider_id)
+            generator.verify(provider)
+            return registry.mark_verified(provider_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="Provider not found") from error
+        except Exception as error:
+            raise HTTPException(status_code=502, detail=f"Model provider request failed: {error}") from error
 
     @app.get("/v1/preferences")
     def list_preferences(_: None = Depends(require_internal_token)) -> list[dict[str, object]]:

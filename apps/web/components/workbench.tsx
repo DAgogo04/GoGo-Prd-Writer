@@ -29,7 +29,7 @@ export function Workbench() {
   const progress = useMemo(() => progressForStage(stage, skipped), [stage, skipped]);
 
   useEffect(() => {
-    listProviders().then((items) => setProviderId(items[0]?.id ?? "")).catch(() => undefined);
+    listProviders().then((items) => setProviderId(items.find((item) => item.purpose !== "embedding" && item.active)?.id ?? "")).catch(() => undefined);
     setTemplate(localStorage.getItem("prd-template") ?? "standard");
   }, []);
 
@@ -38,6 +38,10 @@ export function Workbench() {
   }
 
   async function generate(nextBrief: Brief) {
+    if (!providerId) {
+      setError("请先在设置中测试连接模型");
+      return;
+    }
     setBusy(true);
     setError("");
     setStage("retrieval");

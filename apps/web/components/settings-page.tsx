@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { deletePreference, listPreferences, listProviders, Preference, ProviderPublic, saveProvider } from "../lib/agent-client";
+import { deletePreference, listPreferences, listProviders, Preference, ProviderPublic, saveProvider, verifyProvider } from "../lib/agent-client";
 
 export function SettingsPage() {
   const [providers, setProviders] = useState<ProviderPublic[]>([]);
@@ -12,6 +12,7 @@ export function SettingsPage() {
   const [apiKey, setApiKey] = useState("");
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savedProviderId, setSavedProviderId] = useState("");
 
   useEffect(() => {
     Promise.all([listProviders(), listPreferences()])
@@ -34,9 +35,25 @@ export function SettingsPage() {
       const saved = await saveProvider({ id: `${kind}-main`, kind, model, base_url: baseUrl, api_key: apiKey });
       setProviders((items) => [...items.filter((item) => item.id !== saved.id), saved]);
       setApiKey("");
+      setSavedProviderId(saved.id);
       setStatus("已保存");
     } catch {
       setStatus("保存失败，请检查服务是否已更新并重新启动");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function verify() {
+    if (!savedProviderId) return;
+    setSaving(true);
+    setStatus("");
+    try {
+      const verified = await verifyProvider(savedProviderId);
+      setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
+      setStatus("已连接");
+    } catch {
+      setStatus("连接失败");
     } finally {
       setSaving(false);
     }
@@ -67,9 +84,9 @@ export function SettingsPage() {
           <input id="provider-model" value={model} onChange={(event) => setModel(event.target.value)} required />
           <label htmlFor="provider-key">API Key</label>
           <input id="provider-key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} required />
-          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button><span className="form-status" aria-live="polite">{status}</span></div>
+          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button>{savedProviderId && <button className="quiet-button" disabled={saving} type="button" onClick={verify}>测试连接</button>}<span className="form-status" aria-live="polite">{status}</span></div>
         </form>
-        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.kind}</span></li>)}</ul>}
+        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? "当前模型" : provider.verified ? "已连接" : "未验证"}</span></li>)}</ul>}
       </section>
       <section className="settings-section" aria-labelledby="memory-heading">
         <h2 id="memory-heading">记忆</h2>

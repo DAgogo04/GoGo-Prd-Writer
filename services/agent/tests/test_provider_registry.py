@@ -24,6 +24,9 @@ def test_provider_registry_persists_secret_encrypted_and_lists_only_public_field
             "kind": "deepseek",
             "model": "deepseek-chat",
             "base_url": "https://api.deepseek.com/v1",
+            "purpose": "chat",
+            "verified": False,
+            "active": False,
         }
     ]
     assert registry.get("deepseek-main").api_key == "private-api-key"
@@ -38,3 +41,23 @@ def test_provider_registry_rejects_an_empty_encryption_secret(tmp_path: Path):
         assert "encryption" in str(error)
     else:
         raise AssertionError("registry must reject an empty encryption secret")
+
+
+def test_provider_registry_marks_verified_provider_active_without_returning_its_key(tmp_path: Path):
+    registry = ProviderRegistry(tmp_path / "settings.db", encryption_secret="test-encryption-secret")
+    config = ProviderConfig("custom", "company-model", "private-api-key", "https://ai.company.test/v1")
+
+    registry.save_verified("company-main", config)
+
+    assert registry.list_public() == [
+        {
+            "id": "company-main",
+            "kind": "custom",
+            "model": "company-model",
+            "base_url": "https://ai.company.test/v1",
+            "purpose": "chat",
+            "verified": True,
+            "active": True,
+        }
+    ]
+    assert registry.active("chat") == registry.get("company-main")

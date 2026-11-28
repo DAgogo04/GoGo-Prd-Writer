@@ -14,9 +14,10 @@ class ProviderConfig:
     model: str
     api_key: str
     base_url: str
+    purpose: str = "chat"
 
     def public_dict(self) -> dict[str, str]:
-        return {"kind": self.kind, "model": self.model, "base_url": self.base_url}
+        return {"kind": self.kind, "model": self.model, "base_url": self.base_url, "purpose": self.purpose}
 
 
 def _valid_base_url(value: str) -> bool:
@@ -31,6 +32,9 @@ def provider_from_payload(payload: dict[str, str]) -> ProviderConfig:
         raise ValueError("base_url must use HTTPS or point to localhost")
     model = payload.get("model", "").strip()
     api_key = payload.get("api_key", "").strip()
+    purpose = payload.get("purpose", "chat")
+    if purpose not in {"chat", "embedding"}:
+        raise ValueError("purpose must be chat or embedding")
     if not model or not api_key:
         raise ValueError("model and api_key are required")
-    return ProviderConfig(kind=kind, model=model, api_key=api_key, base_url=base_url.rstrip("/"))
+    return ProviderConfig(kind=kind, model=model, api_key=api_key, base_url=base_url.rstrip("/"), purpose=purpose)

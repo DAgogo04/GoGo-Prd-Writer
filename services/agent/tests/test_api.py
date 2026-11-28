@@ -132,6 +132,9 @@ def test_provider_configuration_is_encrypted_and_never_returns_key(tmp_path):
             "kind": "deepseek",
             "model": "deepseek-chat",
             "base_url": "https://api.deepseek.com/v1",
+            "purpose": "chat",
+            "verified": False,
+            "active": False,
         }
     ]
 
@@ -153,6 +156,27 @@ def test_provider_configuration_rejects_insecure_remote_urls(tmp_path):
     )
 
     assert response.status_code == 422
+
+
+def test_provider_verification_activates_a_saved_provider(tmp_path):
+    registry = ProviderRegistry(tmp_path / "settings.db", "encryption-secret")
+
+    class FakeGenerator:
+        def verify(self, provider):
+            assert provider.api_key == "key"
+
+    client = TestClient(create_app(agent_token="secret", provider_registry=registry, model_client=FakeGenerator()))
+    headers = {"X-Internal-Token": "secret"}
+    saved = client.post(
+        "/v1/providers",
+        headers=headers,
+        json={"id": "company", "kind": "custom", "model": "model", "api_key": "key", "base_url": "https://ai.company.test/v1"},
+    )
+    verified = client.post("/v1/providers/company/verify", headers=headers)
+
+    assert saved.status_code == 201
+    assert verified.status_code == 200
+    assert verified.json()["active"] is True
 
 
 def test_run_uses_selected_saved_provider(tmp_path):
