@@ -18,6 +18,7 @@ export type UploadedDocument = { id: string; title: string; status: "indexed" };
 export type ProviderPublic = { id: string; kind: string; model: string; base_url: string };
 export type ProviderInput = ProviderPublic & { api_key: string };
 export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
+export type HistoryItem = { id: string; problem: string; draft: string; status: string; template: string; created_at: string };
 
 export async function runAgent(
   brief: AgentBrief,
@@ -83,4 +84,15 @@ export async function savePreference(text: string, scope: string, fetcher: typeo
   });
   if (!response.ok) throw new Error(`Memory save failed (${response.status})`);
   return (await response.json()) as Preference;
+}
+
+export async function deletePreference(id: string, fetcher: typeof fetch = fetch): Promise<void> {
+  const response = await fetcher(`/api/agent/preferences/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!response.ok) throw new Error(`Memory delete failed (${response.status})`);
+}
+
+export async function listHistory(fetcher: typeof fetch = fetch): Promise<HistoryItem[]> {
+  const response = await fetcher("/api/agent/history", { cache: "no-store" });
+  if (!response.ok) throw new Error(`History request failed (${response.status})`);
+  return (await response.json()) as HistoryItem[];
 }

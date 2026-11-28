@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument } from "./agent-client";
+import { deletePreference, listHistory, listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument } from "./agent-client";
 
 describe("runAgent", () => {
   it("posts a normalized brief to the configured agent endpoint", async () => {
@@ -91,5 +91,22 @@ describe("runAgent", () => {
     const fetcher: typeof fetch = async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { id: "p1", text: "No selling points", scope: "seo", confirmed: true } : [{ id: "p1", text: "No selling points", scope: "seo", confirmed: true }]), { status: init?.method === "POST" ? 201 : 200 });
     expect((await savePreference("No selling points", "seo", fetcher)).confirmed).toBe(true);
     expect(await listPreferences(fetcher)).toHaveLength(1);
+  });
+
+  it("deletes a confirmed preference through the proxy", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response(null, { status: 204 });
+    };
+
+    await deletePreference("memory-1", fetcher);
+
+    expect(calls).toEqual([{ url: "/api/agent/preferences/memory-1", method: "DELETE" }]);
+  });
+
+  it("lists persisted PRD history", async () => {
+    const fetcher: typeof fetch = async () => new Response(JSON.stringify([{ id: "r1", problem: "Checkout", draft: "# PRD", status: "review_required", template: "standard", created_at: "2026-11-27T12:00:00Z" }]));
+    expect((await listHistory(fetcher))[0].problem).toBe("Checkout");
   });
 });

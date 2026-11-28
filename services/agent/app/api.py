@@ -15,6 +15,7 @@ from app.parsers import LocalTextParser
 from app.preferences import PreferenceStore
 from app.provider_registry import ProviderRegistry
 from app.providers import provider_from_payload
+from app.run_history import RunHistoryStore
 
 
 class RunRequest(BaseModel):
@@ -53,6 +54,7 @@ def create_app(
     provider_registry: ProviderRegistry | None = None,
     model_client: OpenAICompatibleClient | None = None,
     preference_store: PreferenceStore | None = None,
+    run_history: RunHistoryStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="PRD Writer Agent", version="0.1.0")
     prd_graph = build_prd_graph()
@@ -62,6 +64,7 @@ def create_app(
     registry = provider_registry or (ProviderRegistry(database, encryption_key) if encryption_key else None)
     generator = model_client or OpenAICompatibleClient()
     preferences = preference_store or PreferenceStore(database)
+    history = run_history or RunHistoryStore(database)
     configured_token = agent_token or os.getenv("AGENT_INTERNAL_TOKEN")
 
     def require_internal_token(x_internal_token: str | None = Header(default=None)) -> None:
@@ -79,6 +82,15 @@ def create_app(
         state = request.model_dump()
         if not state["evidence"]:
             state["evidence"] = knowledge.search(state["problem"])
+        if not state["evidence"] and state["problem"].strip():
+            state["evidence"] = [
+                {
+                    "id": "brief:0",
+                    "document_id": "brief",
+                    "title": "需求描述",
+                    "text": state["problem"],
+                }
+            ]
         known_preferences = preferences.confirmed()
         state["evidence"].extend(
             {"id": f"memory:{item['id']}", "text": str(item["text"]), "title": f"Preference ({item['scope']})"}
@@ -96,6 +108,9 @@ def create_app(
                 result["draft"] = generator.generate(provider, state, request.template)
             except Exception as error:
                 raise HTTPException(status_code=502, detail=f"Model provider request failed: {error}") from error
+        if result.get("status") == "review_required" and result.get("draft"):
+            saved = history.save(request.problem, str(result["draft"]), str(result["status"]), request.template)
+            result["run_id"] = saved["id"]
         return result
 
     @app.post("/v1/documents", status_code=201)
@@ -164,6 +179,10 @@ def create_app(
     @app.delete("/v1/preferences/{preference_id}", status_code=204)
     def delete_preference(preference_id: str, _: None = Depends(require_internal_token)) -> None:
         preferences.delete(preference_id)
+
+    @app.get("/v1/history")
+    def list_history(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:
+        return history.list()
 
     return app
 

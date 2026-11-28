@@ -5,6 +5,7 @@ from app.knowledge import KnowledgeBase
 from app.provider_registry import ProviderRegistry
 from app.providers import provider_from_payload
 from app.preferences import PreferenceStore
+from app.run_history import RunHistoryStore
 
 
 def test_health_reports_service_ready():
@@ -34,6 +35,26 @@ def test_run_api_returns_questions_before_generating_a_prd():
         "Which measurable success metric should this requirement improve?",
     ]
     assert response.json()["next_step"] == "collect_requirements"
+
+
+def test_complete_chat_brief_generates_a_draft_when_no_document_matches(tmp_path):
+    client = TestClient(
+        create_app(
+            agent_token="test-token",
+            knowledge_base=KnowledgeBase(),
+            preference_store=PreferenceStore(tmp_path / "preferences.db"),
+        )
+    )
+
+    response = client.post(
+        "/v1/runs",
+        json={"problem": "Improve checkout", "users": "Returning customers", "metric": "Conversion"},
+        headers={"X-Internal-Token": "test-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "review_required"
+    assert response.json()["evidence_ids"] == ["brief:0"]
 
 
 def test_document_api_indexes_source_and_uses_it_for_a_grounded_run(tmp_path):
@@ -153,3 +174,26 @@ def test_run_uses_selected_saved_provider(tmp_path):
 
     assert response.status_code == 200
     assert response.json()["draft"] == "# Company generated PRD"
+
+
+def test_history_api_lists_completed_runs(tmp_path):
+    history = RunHistoryStore(tmp_path / "history.db")
+    history.save("Checkout", "# PRD", "review_required", "standard")
+    client = TestClient(create_app(agent_token="secret", run_history=history))
+
+    response = client.get("/v1/history", headers={"X-Internal-Token": "secret"})
+
+    assert response.status_code == 200
+    assert response.json()[0]["problem"] == "Checkout"
+
+
+def test_preference_api_deletes_confirmed_memory(tmp_path):
+    preferences = PreferenceStore(tmp_path / "preferences.db")
+    saved = preferences.save("No selling points")
+    client = TestClient(create_app(agent_token="secret", preference_store=preferences))
+
+    deleted = client.delete(f"/v1/preferences/{saved['id']}", headers={"X-Internal-Token": "secret"})
+    listed = client.get("/v1/preferences", headers={"X-Internal-Token": "secret"})
+
+    assert deleted.status_code == 204
+    assert listed.json() == []

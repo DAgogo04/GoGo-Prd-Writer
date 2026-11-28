@@ -1,22 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { resolveWorkflowProgress } from "./workflow-progress";
+import { progressForStage } from "./workflow-progress";
 
-describe("resolveWorkflowProgress", () => {
-  it("marks only requirements as current before a brief is submitted", () => {
-    expect(resolveWorkflowProgress({ hasBrief: false, hasContext: false, hasTemplate: false, hasDraft: false })).toEqual([
+describe("progressForStage", () => {
+  it("starts at requirement discovery", () => {
+    expect(progressForStage("requirements", new Set())).toEqual([
       "current", "upcoming", "upcoming", "upcoming", "upcoming",
     ]);
   });
 
-  it("moves to template selection after a brief and source context exist", () => {
-    expect(resolveWorkflowProgress({ hasBrief: true, hasContext: true, hasTemplate: false, hasDraft: false })).toEqual([
+  it("moves to technical review after retrieval", () => {
+    expect(progressForStage("technical_review", new Set())).toEqual([
       "complete", "complete", "current", "upcoming", "upcoming",
     ]);
   });
 
-  it("marks the editor current after a draft is produced", () => {
-    expect(resolveWorkflowProgress({ hasBrief: true, hasContext: true, hasTemplate: true, hasDraft: true })).toEqual([
-      "complete", "complete", "complete", "complete", "current",
+  it("keeps skipped optional stages visible", () => {
+    expect(progressForStage("prd", new Set(["technical_review", "prototype"]))).toEqual([
+      "complete", "complete", "skipped", "skipped", "current",
     ]);
   });
 });

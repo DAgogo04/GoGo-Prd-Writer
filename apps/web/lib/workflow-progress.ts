@@ -1,17 +1,12 @@
-export type StepStatus = "complete" | "current" | "upcoming";
+export type ProductStage = "requirements" | "retrieval" | "technical_review" | "prototype" | "prd";
+export type StepStatus = "complete" | "current" | "upcoming" | "skipped";
 
-export type WorkflowSignals = {
-  hasBrief: boolean;
-  hasContext: boolean;
-  hasTemplate: boolean;
-  hasDraft: boolean;
-};
+const stages: ProductStage[] = ["requirements", "retrieval", "technical_review", "prototype", "prd"];
 
-export function resolveWorkflowProgress(signals: WorkflowSignals): StepStatus[] {
-  const completed = [signals.hasBrief, signals.hasContext, signals.hasTemplate, signals.hasDraft];
-  const currentIndex = completed.findIndex((value) => !value);
-  const activeIndex = currentIndex === -1 ? 4 : currentIndex;
-  return Array.from({ length: 5 }, (_, index) => {
+export function progressForStage(stage: ProductStage, skipped: ReadonlySet<ProductStage>): StepStatus[] {
+  const activeIndex = stages.indexOf(stage);
+  return stages.map((item, index) => {
+    if (skipped.has(item)) return "skipped";
     if (index < activeIndex) return "complete";
     if (index === activeIndex) return "current";
     return "upcoming";
