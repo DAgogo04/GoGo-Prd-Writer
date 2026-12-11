@@ -18,4 +18,4 @@ def test_custom_provider_requires_a_https_or_localhost_base_url():
 def test_provider_never_serializes_its_api_key():
     provider = ProviderConfig(kind="custom", model="team-model", api_key="private", base_url="https://llm.example.com/v1")
 
-    assert provider.public_dict() == {"kind": "custom", "model": "team-model", "base_url": "https://llm.example.com/v1"}
+    assert provider.public_dict() == {"kind": "custom", "model": "team-model", "base_url": "https://llm.example.com/v1", "purpose": "chat"}

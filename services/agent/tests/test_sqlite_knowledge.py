@@ -18,3 +18,20 @@ def test_sqlite_knowledge_survives_restart(tmp_path: Path):
 
     assert results[0]["document_id"] == "doc-1"
     assert "omit selling points" in results[0]["text"]
+
+
+def test_sqlite_knowledge_prefers_semantically_closest_document(tmp_path: Path):
+    store = SQLiteKnowledgeBase(tmp_path / "knowledge.db")
+    store.upsert(KnowledgeDocument(id="billing", title="Billing", text="Invoice workflow", metadata={}), embedding=[0.0, 1.0])
+    store.upsert(KnowledgeDocument(id="checkout", title="Checkout", text="Guest payment flow", metadata={}), embedding=[1.0, 0.0])
+
+    results = store.search("unrelated wording", query_embedding=[0.9, 0.1])
+
+    assert results[0]["id"] == "checkout:0"
+
+
+def test_sqlite_knowledge_falls_back_to_keywords_when_no_vector_exists(tmp_path: Path):
+    store = SQLiteKnowledgeBase(tmp_path / "knowledge.db")
+    store.upsert(KnowledgeDocument(id="checkout", title="Checkout", text="Returning customer payment", metadata={}))
+
+    assert store.search("checkout", query_embedding=[1.0, 0.0])[0]["id"] == "checkout:0"

@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.graph import build_prd_graph
+from app.embeddings import OpenAICompatibleEmbeddingClient
 from app.knowledge import KnowledgeBase, KnowledgeDocument, SQLiteKnowledgeBase
 from app.model_client import OpenAICompatibleClient
 from app.parsers import LocalTextParser
@@ -56,6 +57,7 @@ def create_app(
     model_client: OpenAICompatibleClient | None = None,
     preference_store: PreferenceStore | None = None,
     run_history: RunHistoryStore | None = None,
+    embedding_client: OpenAICompatibleEmbeddingClient | None = None,
 ) -> FastAPI:
     app = FastAPI(title="PRD Writer Agent", version="0.1.0")
     prd_graph = build_prd_graph()
@@ -64,6 +66,7 @@ def create_app(
     encryption_key = os.getenv("APP_ENCRYPTION_KEY", "")
     registry = provider_registry or (ProviderRegistry(database, encryption_key) if encryption_key else None)
     generator = model_client or OpenAICompatibleClient()
+    embedder = embedding_client or OpenAICompatibleEmbeddingClient()
     preferences = preference_store or PreferenceStore(database)
     history = run_history or RunHistoryStore(database)
     configured_token = agent_token or os.getenv("AGENT_INTERNAL_TOKEN")
@@ -82,7 +85,15 @@ def create_app(
     def create_run(request: RunRequest, _: None = Depends(require_internal_token)) -> dict[str, Any]:
         state = request.model_dump()
         if not state["evidence"]:
-            state["evidence"] = knowledge.search(state["problem"])
+            query_embedding = None
+            if registry:
+                embedding_provider = registry.active("embedding")
+                if embedding_provider:
+                    try:
+                        query_embedding = embedder.embed(embedding_provider, state["problem"])
+                    except Exception:
+                        query_embedding = None
+            state["evidence"] = knowledge.search(state["problem"], query_embedding=query_embedding)
         if not state["evidence"] and state["problem"].strip():
             state["evidence"] = [
                 {
@@ -116,7 +127,8 @@ def create_app(
 
     @app.post("/v1/documents", status_code=201)
     def index_document(request: DocumentRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
-        knowledge.upsert(KnowledgeDocument(**request.model_dump()))
+        document = KnowledgeDocument(**request.model_dump())
+        knowledge.upsert(document, embedding=_embed_document(document.text))
         return {"id": request.id, "status": "indexed"}
 
     @app.post("/v1/documents/upload", status_code=201)
@@ -140,14 +152,13 @@ def create_app(
             if temp_path:
                 temp_path.unlink(missing_ok=True)
         document_id = str(uuid4())
-        knowledge.upsert(
-            KnowledgeDocument(
+        document = KnowledgeDocument(
                 id=document_id,
                 title=parsed.title,
                 text=parsed.text,
                 metadata=parsed.metadata,
             )
-        )
+        knowledge.upsert(document, embedding=_embed_document(document.text))
         return {"id": document_id, "title": parsed.title, "status": "indexed"}
 
     @app.get("/v1/providers")
@@ -197,6 +208,17 @@ def create_app(
     @app.get("/v1/history")
     def list_history(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:
         return history.list()
+
+    def _embed_document(text: str) -> list[float] | None:
+        if not registry:
+            return None
+        provider = registry.active("embedding")
+        if not provider:
+            return None
+        try:
+            return embedder.embed(provider, text)
+        except Exception:
+            return None
 
     return app
 

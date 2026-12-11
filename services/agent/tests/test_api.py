@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from app.knowledge import KnowledgeBase
+from app.knowledge import KnowledgeBase, KnowledgeDocument
 from app.provider_registry import ProviderRegistry
 from app.providers import provider_from_payload
 from app.preferences import PreferenceStore
@@ -84,6 +84,24 @@ def test_document_api_indexes_source_and_uses_it_for_a_grounded_run(tmp_path):
     assert indexed.status_code == 201
     assert result.json()["status"] == "review_required"
     assert result.json()["evidence_ids"] == ["checkout-prd:0"]
+
+
+def test_run_uses_active_embedding_provider_for_semantic_retrieval(tmp_path):
+    registry = ProviderRegistry(tmp_path / "settings.db", "secret")
+    registry.save_verified("embedding", provider_from_payload({"kind": "custom", "model": "embedding-model", "api_key": "key", "base_url": "https://ai.company.test/v1", "purpose": "embedding"}))
+
+    class FakeEmbeddings:
+        def embed(self, provider, text):
+            return [1.0, 0.0] if "checkout" in text.lower() else [0.0, 1.0]
+
+    knowledge = KnowledgeBase()
+    knowledge.upsert(KnowledgeDocument(id="checkout", title="Payments", text="Company payment flow", metadata={}), embedding=[1.0, 0.0])
+    knowledge.upsert(KnowledgeDocument(id="other", title="Other", text="Unrelated flow", metadata={}), embedding=[0.0, 1.0])
+    client = TestClient(create_app(agent_token="secret", knowledge_base=knowledge, provider_registry=registry, embedding_client=FakeEmbeddings()))
+
+    result = client.post("/v1/runs", headers={"X-Internal-Token": "secret"}, json={"problem": "checkout experience", "users": "Buyer", "metric": "conversion"})
+
+    assert result.json()["evidence_ids"][0] == "checkout:0"
 
 
 def test_markdown_upload_is_parsed_and_immediately_searchable(tmp_path):
