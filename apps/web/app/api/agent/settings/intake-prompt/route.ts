@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { agentUnavailable, forwardAgent } from "../../proxy";
 
 function agentConfig() {
   const agentUrl = process.env.AGENT_URL;
@@ -9,21 +9,20 @@ function agentConfig() {
 
 export async function GET() {
   const config = agentConfig();
-  if (!config) return NextResponse.json({ detail: "Agent service is not configured" }, { status: 503 });
-  const upstream = await fetch(`${config.agentUrl}/v1/settings/intake-prompt`, {
+  if (!config) return agentUnavailable();
+  return forwardAgent(() => fetch(`${config.agentUrl}/v1/settings/intake-prompt`, {
     headers: { "X-Internal-Token": config.agentToken }, cache: "no-store",
-  });
-  return new NextResponse(await upstream.text(), { status: upstream.status, headers: { "Content-Type": "application/json" } });
+  }));
 }
 
 export async function PUT(request: Request) {
   const config = agentConfig();
-  if (!config) return NextResponse.json({ detail: "Agent service is not configured" }, { status: 503 });
-  const upstream = await fetch(`${config.agentUrl}/v1/settings/intake-prompt`, {
+  if (!config) return agentUnavailable();
+  const body = JSON.stringify(await request.json());
+  return forwardAgent(() => fetch(`${config.agentUrl}/v1/settings/intake-prompt`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", "X-Internal-Token": config.agentToken },
-    body: JSON.stringify(await request.json()),
+    body,
     cache: "no-store",
-  });
-  return new NextResponse(await upstream.text(), { status: upstream.status, headers: { "Content-Type": "application/json" } });
+  }));
 }

@@ -1,19 +1,16 @@
-import { NextResponse } from "next/server";
+import { agentUnavailable, forwardAgent } from "../proxy";
 
 export async function POST(request: Request) {
   const agentUrl = process.env.AGENT_URL;
   const agentToken = process.env.AGENT_INTERNAL_TOKEN;
   if (!agentUrl || !agentToken) {
-    return NextResponse.json({ detail: "Agent service is not configured" }, { status: 503 });
+    return agentUnavailable();
   }
-  const upstream = await fetch(`${agentUrl.replace(/\/$/, "")}/v1/documents/upload`, {
+  const formData = await request.formData();
+  return forwardAgent(() => fetch(`${agentUrl.replace(/\/$/, "")}/v1/documents/upload`, {
     method: "POST",
     headers: { "X-Internal-Token": agentToken },
-    body: await request.formData(),
+    body: formData,
     cache: "no-store",
-  });
-  return new NextResponse(await upstream.text(), {
-    status: upstream.status,
-    headers: { "Content-Type": upstream.headers.get("Content-Type") ?? "application/json" },
-  });
+  }));
 }

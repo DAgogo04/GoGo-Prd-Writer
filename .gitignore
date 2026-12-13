@@ -8,5 +8,6 @@ __pycache__/
 *.pyc
 *.egg-info/
 data/*.db
+services/agent/data/*.db
 .playwright-cli/
 .worktrees/

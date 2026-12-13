@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 const workbench = readFileSync(new URL("../components/workbench.tsx", import.meta.url), "utf8");
 const header = readFileSync(new URL("../components/app-header.tsx", import.meta.url), "utf8");
 const settings = readFileSync(new URL("../components/settings-page.tsx", import.meta.url), "utf8");
+const templates = readFileSync(new URL("../components/templates-page.tsx", import.meta.url), "utf8");
 
 describe("chat-first UI contract", () => {
   it("keeps the header short and routes secondary tasks", () => {
@@ -19,7 +20,7 @@ describe("chat-first UI contract", () => {
     expect(workbench).toContain("技术质疑");
     expect(workbench).toContain("需求上传");
     expect(workbench).toContain("相似历史需求");
-    expect(workbench).toContain("模板与格式");
+    expect(workbench).toContain("模板选择");
     expect(workbench).not.toContain("可跳过");
   });
 
@@ -37,5 +38,18 @@ describe("chat-first UI contract", () => {
   it("provides a dedicated Mem0 key and connection test", () => {
     expect(settings).toContain("Mem0 API Key");
     expect(settings).toContain("测试 Mem0");
+  });
+
+  it("offers Tongyi embedding and rerank configuration", () => {
+    expect(settings).toContain("通义千问");
+    expect(settings).toContain("重排序");
+    expect(settings).toContain("text-embedding-v4");
+    expect(settings).toContain("qwen3-rerank");
+  });
+
+  it("lets users create templates and exposes them to the workbench", () => {
+    expect(templates).toContain("新建模板");
+    expect(templates).toContain("saveTemplate");
+    expect(workbench).toContain("listTemplates");
   });
 });

@@ -22,6 +22,8 @@ from app.preferences import PreferenceStore
 from app.provider_registry import ProviderRegistry
 from app.providers import provider_from_payload
 from app.run_history import RunHistoryStore
+from app.rerank import TongyiRerankClient
+from app.templates import TemplateStore
 
 
 class RunRequest(BaseModel):
@@ -63,6 +65,12 @@ class IntakePromptRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=12_000)
 
 
+class TemplateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    sections: str = Field(min_length=1, max_length=20_000)
+    format: str = Field(default="", max_length=20_000)
+
+
 def create_app(
     agent_token: str | None = None,
     knowledge_base: KnowledgeBase | None = None,
@@ -74,6 +82,8 @@ def create_app(
     mem0_factory: Callable[[str], Mem0PreferenceStore] | None = None,
     rag_retriever: LlamaIndexRetriever | None = None,
     settings_store: AgentSettingsStore | None = None,
+    template_store: TemplateStore | None = None,
+    rerank_client: TongyiRerankClient | None = None,
 ) -> FastAPI:
     app = FastAPI(title="PRD Writer Agent", version="0.1.0")
     prd_graph = build_prd_graph()
@@ -85,6 +95,8 @@ def create_app(
     embedder = embedding_client or OpenAICompatibleEmbeddingClient()
     rag = rag_retriever or LlamaIndexRetriever()
     settings = settings_store or AgentSettingsStore(database)
+    templates = template_store or TemplateStore(database)
+    reranker = rerank_client or TongyiRerankClient()
 
     def configured_mem0(api_key: str) -> Mem0PreferenceStore:
         if mem0_factory:
@@ -220,6 +232,13 @@ def create_app(
                 else:
                     yield event("retrieval", "正在使用关键词匹配")
                     sources = knowledge.search(query)
+                rerank_provider = registry.active("rerank")
+                if rerank_provider and sources:
+                    try:
+                        yield event("retrieval", "正在重排序相似需求")
+                        sources = reranker.rerank(rerank_provider, query, sources)
+                    except Exception:
+                        yield event("retrieval", "重排序不可用，保留当前检索结果")
                 yield event("retrieval_complete", f"已找到 {len(sources)} 条相似需求", sources=sources)
             except Exception:
                 yield event("error", "模型返回格式无效")
@@ -268,6 +287,31 @@ def create_app(
             raise HTTPException(status_code=503, detail="Provider encryption is not configured")
         return registry.list_public()
 
+    @app.get("/v1/templates")
+    def list_templates(_: None = Depends(require_internal_token)) -> list[dict[str, object]]:
+        return templates.list()
+
+    @app.post("/v1/templates", status_code=201)
+    def create_template(request: TemplateRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
+        try:
+            return templates.save(request.name, request.sections, request.format)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.put("/v1/templates/{template_id}")
+    def update_template(template_id: str, request: TemplateRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
+        try:
+            return templates.update(template_id, request.name, request.sections, request.format)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="Template not found") from error
+
+    @app.delete("/v1/templates/{template_id}", status_code=204)
+    def delete_template(template_id: str, _: None = Depends(require_internal_token)) -> None:
+        if not templates.delete(template_id):
+            raise HTTPException(status_code=404, detail="Template not found or built-in")
+
     @app.get("/v1/settings/intake-prompt")
     def get_intake_prompt(_: None = Depends(require_internal_token)) -> dict[str, str]:
         return {"prompt": settings.intake_prompt()}
@@ -297,6 +341,8 @@ def create_app(
             provider = registry.get(provider_id)
             if provider.purpose == "embedding":
                 embedder.embed(provider, "ping")
+            elif provider.purpose == "rerank":
+                reranker.rerank(provider, "ping", [{"id": "ping", "text": "ping"}], 1)
             elif provider.purpose == "memory":
                 configured_mem0(provider.api_key).test_connection()
             else:

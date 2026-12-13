@@ -11,6 +11,20 @@ export function reviewDraft(draft: string): string[] {
     .map(({ issue }) => issue);
 }
 
+export function reviewRequirement(
+  brief: { problem: string; users: string; metric: string },
+  sections: string,
+  hasPrototype: boolean,
+): string[] {
+  const normalized = sections.toLowerCase();
+  const issues = requiredSections
+    .filter(({ patterns }) => !patterns.some((pattern) => normalized.includes(pattern)))
+    .map(({ issue }) => `确认${issue.replace("缺少", "")}`);
+  if (!brief.problem || !brief.users || !brief.metric) issues.unshift("确认需求摘要");
+  if (hasPrototype && !normalized.includes("原型")) issues.push("确认原型与交互一致");
+  return issues;
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",

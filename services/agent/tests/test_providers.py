@@ -19,3 +19,9 @@ def test_provider_never_serializes_its_api_key():
     provider = ProviderConfig(kind="custom", model="team-model", api_key="private", base_url="https://llm.example.com/v1")
 
     assert provider.public_dict() == {"kind": "custom", "model": "team-model", "base_url": "https://llm.example.com/v1", "purpose": "chat"}
+
+
+def test_provider_accepts_rerank_purpose():
+    provider = provider_from_payload({"kind": "tongyi", "model": "qwen3-rerank", "api_key": "key", "base_url": "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank", "purpose": "rerank"})
+
+    assert provider.purpose == "rerank"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deletePreference, getIntakePrompt, listHistory, listPreferences, listProviders, runAgent, saveIntakePrompt, savePreference, saveProvider, streamRun, uploadDocument, verifyProvider } from "./agent-client";
+import { deletePreference, getIntakePrompt, listHistory, listPreferences, listProviders, listTemplates, runAgent, saveIntakePrompt, savePreference, saveProvider, saveTemplate, streamRun, updateTemplate, uploadDocument, verifyProvider } from "./agent-client";
 
 describe("runAgent", () => {
   it("posts a normalized brief to the configured agent endpoint", async () => {
@@ -68,6 +68,14 @@ describe("runAgent", () => {
     );
   });
 
+  it("shows the Agent detail for upload and provider failures", async () => {
+    const fetcher: typeof fetch = async () => new Response(JSON.stringify({ detail: "Agent 服务未启动" }), { status: 503 });
+    const file = new File(["需求"], "requirement.md", { type: "text/markdown" });
+
+    await expect(uploadDocument(file, fetcher)).rejects.toThrow("Agent 服务未启动");
+    await expect(saveProvider({ id: "test", kind: "custom", model: "model", base_url: "https://ai.example.com/v1", api_key: "key" }, fetcher)).rejects.toThrow("Agent 服务未启动");
+  });
+
   it("uses the same-origin proxy by default so browser code never receives an agent secret", async () => {
     const calls: string[] = [];
     const fetcher: typeof fetch = async (url) => {
@@ -133,6 +141,31 @@ describe("runAgent", () => {
   it("lists persisted PRD history", async () => {
     const fetcher: typeof fetch = async () => new Response(JSON.stringify([{ id: "r1", problem: "Checkout", draft: "# PRD", status: "review_required", template: "standard", created_at: "2026-11-27T12:00:00Z" }]));
     expect((await listHistory(fetcher))[0].problem).toBe("Checkout");
+  });
+
+  it("creates and lists user templates through the same-origin proxy", async () => {
+    const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
+    const template = { id: "custom-1", name: "落地页", sections: "目标\n验收", format: "不要写卖点", built_in: false };
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body });
+      return new Response(JSON.stringify(init?.method === "POST" ? template : [template]), { status: init?.method === "POST" ? 201 : 200 });
+    };
+
+    expect(await listTemplates(fetcher)).toEqual([template]);
+    expect(await saveTemplate({ name: "落地页", sections: "目标\n验收", format: "不要写卖点" }, fetcher)).toEqual(template);
+    expect(calls[1].url).toBe("/api/agent/templates");
+    expect(JSON.parse(String(calls[1].body))).toEqual({ name: "落地页", sections: "目标\n验收", format: "不要写卖点" });
+  });
+
+  it("updates a user template through its ID route", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response(JSON.stringify({ id: "custom-1", name: "落地页", sections: "目标", format: "", built_in: false }));
+    };
+
+    await updateTemplate("custom-1", { name: "落地页", sections: "目标", format: "" }, fetcher);
+    expect(calls).toEqual([{ url: "/api/agent/templates/custom-1", method: "PUT" }]);
   });
 
   it("reads and saves the requirement-intake prompt through the proxy", async () => {

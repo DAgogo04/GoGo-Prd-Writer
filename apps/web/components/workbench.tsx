@@ -1,20 +1,15 @@
 "use client";
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { IntakeEvent, listProviders, runAgent, streamRun, uploadDocument, UploadedDocument } from "../lib/agent-client";
-import { buildPrototype, reviewDraft } from "../lib/product-flow";
+import { IntakeEvent, listProviders, listTemplates, runAgent, streamRun, Template, uploadDocument, UploadedDocument } from "../lib/agent-client";
+import { buildPrototype, reviewRequirement } from "../lib/product-flow";
 import { ProductStage, progressForStage } from "../lib/workflow-progress";
 
 type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
 type Brief = { problem: string; users: string; metric: string };
 type Source = Record<string, unknown>;
 
-const stageLabels = ["需求上传", "相似历史需求", "模板与格式"];
-const templateSections: Record<string, string> = {
-  standard: "背景\n目标\n范围\n用户故事\n验收标准\n指标\n风险",
-  "seo-feature": "背景\n目标关键词\n页面结构\n内容要求\n验收标准\n指标",
-  experiment: "背景\n假设\n实验分组\n护栏指标\n结果判定\n发布条件",
-};
+const stageLabels = ["需求上传", "相似历史需求", "模板选择", "原型生成", "技术质疑", "PRD"];
 
 export function Workbench() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -22,22 +17,28 @@ export function Workbench() {
   const [brief, setBrief] = useState<Brief>({ problem: "", users: "", metric: "" });
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [templateId, setTemplateId] = useState("standard");
+  const [sections, setSections] = useState("");
+  const [format, setFormat] = useState("");
   const [stage, setStage] = useState<ProductStage>("upload");
   const [draft, setDraft] = useState("");
   const [prototype, setPrototype] = useState("");
   const [providerId, setProviderId] = useState("");
-  const [template, setTemplate] = useState("standard");
-  const [sections, setSections] = useState(templateSections.standard);
-  const [format, setFormat] = useState("");
   const [activity, setActivity] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const progress = useMemo(() => progressForStage(stage), [stage]);
+  const selectedTemplate = templates.find((template) => template.id === templateId);
 
   useEffect(() => {
     listProviders().then((items) => setProviderId(items.find((item) => item.purpose === "chat" && item.active)?.id ?? "")).catch(() => undefined);
-    const saved = localStorage.getItem("prd-template") ?? "standard";
-    setTemplate(saved); setSections(templateSections[saved] ?? templateSections.standard);
+    listTemplates().then((items) => {
+      setTemplates(items);
+      const preferred = localStorage.getItem("prd-template");
+      const selected = items.find((item) => item.id === preferred) ?? items[0];
+      if (selected) { setTemplateId(selected.id); setSections(selected.sections); setFormat(selected.format); }
+    }).catch((reason) => setError(reason instanceof Error ? reason.message : "Agent 服务未启动"));
   }, []);
 
   function addMessage(role: ChatMessage["role"], content: string) {
@@ -45,30 +46,14 @@ export function Workbench() {
   }
 
   function applyEvent(event: IntakeEvent) {
-    if (event.stage === "intake" || event.stage === "retrieval") {
-      if (event.stage === "retrieval") setStage("history");
-      setActivity(event.message);
-      return;
-    }
+    if (event.stage === "intake") { setActivity(event.message); return; }
     if (event.stage === "accept") {
-      setBrief((current) => ({
-        problem: event.brief?.problem ?? current.problem,
-        users: event.brief?.users ?? current.users,
-        metric: event.brief?.metric ?? current.metric,
-      }));
-      setActivity("");
-      addMessage("assistant", event.message);
-      return;
+      setBrief((current) => ({ problem: event.brief?.problem ?? current.problem, users: event.brief?.users ?? current.users, metric: event.brief?.metric ?? current.metric }));
+      setActivity(""); addMessage("assistant", event.message); return;
     }
-    if (event.stage === "retrieval_complete") {
-      setSources(event.sources ?? []);
-      setActivity("");
-      setStage("template");
-      addMessage("assistant", event.message);
-      return;
-    }
-    setActivity("");
-    addMessage("assistant", event.message);
+    if (event.stage === "retrieval") { setStage("history"); setActivity(event.message); return; }
+    if (event.stage === "retrieval_complete") { setSources(event.sources ?? []); setActivity(""); setStage("template"); addMessage("assistant", event.message); return; }
+    setActivity(""); addMessage("assistant", event.message);
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -76,93 +61,54 @@ export function Workbench() {
     const value = input.trim();
     if (!value || busy) return;
     setInput(""); setBusy(true); setError("");
-    const nextMessages = [...messages, { id: crypto.randomUUID(), role: "user" as const, content: value }];
-    setMessages(nextMessages);
-    try {
-      await streamRun(nextMessages.map(({ role, content }) => ({ role, content })), applyEvent, documents.map((document) => document.id));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "处理失败");
-    } finally {
-      setBusy(false); setActivity("");
-    }
+    const next = [...messages, { id: crypto.randomUUID(), role: "user" as const, content: value }];
+    setMessages(next);
+    try { await streamRun(next.map(({ role, content }) => ({ role, content })), applyEvent, documents.map((document) => document.id)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "处理失败"); }
+    finally { setBusy(false); setActivity(""); }
   }
 
   async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
     setBusy(true); setError("");
-    try {
-      const uploaded = await uploadDocument(file);
-      setDocuments((items) => [...items.filter((item) => item.id !== uploaded.id), uploaded]);
-      addMessage("assistant", `已上传 ${uploaded.title}`);
-    } catch {
-      setError("上传失败");
-    } finally {
-      setBusy(false); event.target.value = "";
-    }
+    try { const uploaded = await uploadDocument(file); setDocuments((items) => [...items.filter((item) => item.id !== uploaded.id), uploaded]); addMessage("assistant", `已上传 ${uploaded.title}`); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "上传失败"); }
+    finally { setBusy(false); event.target.value = ""; }
   }
 
-  function updateTemplate(value: string) {
-    setTemplate(value); setSections(templateSections[value] ?? templateSections.standard); localStorage.setItem("prd-template", value);
+  function chooseTemplate(id: string) {
+    const selected = templates.find((template) => template.id === id);
+    if (!selected) return;
+    setTemplateId(selected.id); setSections(selected.sections); setFormat(selected.format); localStorage.setItem("prd-template", selected.id);
   }
 
   async function generateDraft() {
     if (!providerId) { setError("请先在设置中测试连接 PRD 生成模型"); return; }
     setBusy(true); setError("");
     try {
-      const result = await runAgent({
-        ...brief,
-        problem: brief.problem || messages.filter((item) => item.role === "user").map((item) => item.content).join("\n"),
-        evidence: sources,
-        template,
-        template_sections: [sections, format].filter(Boolean).join("\n"),
-        provider_id: providerId,
-        phase: "generate",
-      });
+      const result = await runAgent({ ...brief, problem: brief.problem || messages.filter((item) => item.role === "user").map((item) => item.content).join("\n"), evidence: sources, template: templateId, template_sections: [sections, format].filter(Boolean).join("\n"), provider_id: providerId, phase: "generate" });
       if (!result.draft) throw new Error("未生成 PRD");
       setDraft(result.draft); setStage("prd");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "生成失败");
-    } finally {
-      setBusy(false);
-    }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "生成失败"); }
+    finally { setBusy(false); }
   }
 
-  function generatePrototype() { setPrototype(buildPrototype(brief.problem || "PRD")); }
-  function runTechnicalReview() {
-    const issues = reviewDraft(draft);
-    addMessage("assistant", issues.length > 0 ? issues.join("\n") : "未发现缺项");
-  }
-  function downloadDraft() {
-    const url = URL.createObjectURL(new Blob([draft], { type: "text/markdown;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = "product-requirements.md"; link.click(); URL.revokeObjectURL(url);
-  }
+  function generatePrototype() { setPrototype(buildPrototype(brief.problem || selectedTemplate?.name || "PRD")); }
+  function technicalReview() { const issues = reviewRequirement(brief, sections, Boolean(prototype)); addMessage("assistant", issues.length > 0 ? issues.join("\n") : "未发现缺项"); }
+  function downloadDraft() { const url = URL.createObjectURL(new Blob([draft], { type: "text/markdown;charset=utf-8" })); const link = document.createElement("a"); link.href = url; link.download = "product-requirements.md"; link.click(); URL.revokeObjectURL(url); }
 
   return <main className="chat-shell">
     <nav className="progress-shell" aria-label="PRD 生成进度"><ol className="progress-list">{stageLabels.map((label, index) => <li className={`progress-step progress-${progress[index]}`} aria-current={progress[index] === "current" ? "step" : undefined} key={label}><span className="progress-node" aria-hidden="true">{progress[index] === "complete" ? "✓" : index + 1}</span><span>{label}</span></li>)}</ol></nav>
     <section className={messages.length === 0 ? "conversation empty" : "conversation"} aria-label="需求对话">
-      <div className="message-list" aria-live="polite">
-        {messages.map((message) => <div className={`message ${message.role}`} key={message.id}>{message.content.split("\n").map((line, index) => <p key={`${message.id}-${index}`}>{line}</p>)}</div>)}
-        {activity && <div className="message assistant loading">{activity}</div>}
-      </div>
-      {stage === "template" && <section className="template-editor">
-        {sources.length > 0 && <div className="source-list">{sources.map((source, index) => <span key={String(source.id ?? index)}>{String(source.title ?? "历史 PRD")}</span>)}</div>}
-        <select aria-label="模板选择" value={template} onChange={(event) => updateTemplate(event.target.value)}><option value="standard">通用</option><option value="seo-feature">SEO 功能页</option><option value="experiment">实验</option></select>
-        <textarea aria-label="模板字段" value={sections} onChange={(event) => setSections(event.target.value)} rows={8} />
-        <textarea aria-label="格式要求" placeholder="格式要求" value={format} onChange={(event) => setFormat(event.target.value)} rows={3} />
-        <div className="stage-actions"><button className="primary-button" disabled={busy} type="button" onClick={generateDraft}>生成 PRD</button></div>
-      </section>}
-      {stage === "prd" && <section className="prd-editor">
-        <textarea aria-label="PRD" value={draft} onChange={(event) => setDraft(event.target.value)} rows={20} />
-        <div className="stage-actions"><button className="quiet-button" type="button" onClick={generatePrototype}>生成原型</button><button className="quiet-button" type="button" onClick={runTechnicalReview}>技术质疑</button><button className="quiet-button" type="button" onClick={downloadDraft}>导出 Markdown</button></div>
-      </section>}
+      <div className="message-list" aria-live="polite">{messages.map((message) => <div className={`message ${message.role}`} key={message.id}>{message.content.split("\n").map((line, index) => <p key={`${message.id}-${index}`}>{line}</p>)}</div>)}{activity && <div className="message assistant loading">{activity}</div>}</div>
+      {(stage === "history" || stage === "template") && <div className="source-list">{sources.map((source, index) => <span key={String(source.id ?? index)}>{String(source.title ?? "历史 PRD")}</span>)}</div>}
+      {stage === "template" && <section className="template-editor"><select aria-label="模板选择" value={templateId} onChange={(event) => chooseTemplate(event.target.value)}>{templates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select><textarea aria-label="模板字段" value={sections} onChange={(event) => setSections(event.target.value)} rows={8} /><textarea aria-label="格式要求" placeholder="格式要求" value={format} onChange={(event) => setFormat(event.target.value)} rows={3} /><div className="stage-actions"><button className="primary-button" type="button" onClick={() => setStage("prototype")}>下一步</button></div></section>}
+      {stage === "prototype" && <div className="stage-actions"><button className="primary-button" type="button" onClick={generatePrototype}>生成原型</button><button className="quiet-button" type="button" onClick={() => setStage("technical_review")}>下一步</button></div>}
       {prototype && <iframe className="prototype-frame" title="生成的原型" srcDoc={prototype} sandbox="allow-forms" />}
-      <form className="composer" onSubmit={send}>
-        {documents.length > 0 && <div className="attachment-list">{documents.map((item) => <span key={item.id}>{item.title}</span>)}</div>}
-        <textarea aria-label="描述需求或上传文档" placeholder="描述需求或上传文档" value={input} onChange={(event) => setInput(event.target.value)} rows={3} />
-        <div className="composer-actions"><label className="attach-button" htmlFor="chat-upload">上传文档</label><input className="visually-hidden" id="chat-upload" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleUpload} disabled={busy} /><button className="send-button" disabled={busy || !input.trim()} type="submit">发送</button></div>
-        {error && <p className="form-error" role="alert">{error}</p>}
-      </form>
+      {stage === "technical_review" && <div className="stage-actions"><button className="quiet-button" type="button" onClick={technicalReview}>技术质疑</button><button className="primary-button" disabled={busy} type="button" onClick={generateDraft}>生成 PRD</button></div>}
+      {stage === "prd" && <section className="prd-editor"><textarea aria-label="PRD" value={draft} onChange={(event) => setDraft(event.target.value)} rows={20} /><div className="stage-actions"><button className="quiet-button" type="button" onClick={downloadDraft}>导出 Markdown</button></div></section>}
+      <form className="composer" onSubmit={send}>{documents.length > 0 && <div className="attachment-list">{documents.map((item) => <span key={item.id}>{item.title}</span>)}</div>}<textarea aria-label="描述需求或上传文档" placeholder="描述需求或上传文档" value={input} onChange={(event) => setInput(event.target.value)} rows={3} /><div className="composer-actions"><label className="attach-button" htmlFor="chat-upload">上传文档</label><input className="visually-hidden" id="chat-upload" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleUpload} disabled={busy} /><button className="send-button" disabled={busy || !input.trim()} type="submit">发送</button></div>{error && <p className="form-error" role="alert">{error}</p>}</form>
     </section>
   </main>;
 }

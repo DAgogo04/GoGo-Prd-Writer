@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPrototype, reviewDraft } from "./product-flow";
+import { buildPrototype, reviewDraft, reviewRequirement } from "./product-flow";
 
 describe("product flow helpers", () => {
   it("reports concrete missing PRD sections", () => {
@@ -18,5 +18,13 @@ describe("product flow helpers", () => {
     const html = buildPrototype('<script>alert("x")</script>');
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>alert");
+  });
+
+  it("reviews the requirement before a PRD draft exists", () => {
+    expect(reviewRequirement({ problem: "结账", users: "回访用户", metric: "转化率" }, "背景\n范围", false)).toEqual([
+      "确认异常场景",
+      "确认数据埋点",
+      "确认验收标准",
+    ]);
   });
 });

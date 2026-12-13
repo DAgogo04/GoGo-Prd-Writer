@@ -6,10 +6,12 @@ PRD Writer turns a product request or uploaded document into an editable PRD.
 
 1. Upload a requirement or write it in chat.
 2. Retrieve similar historical PRDs.
-3. Choose a template and edit its format.
-4. Generate, edit, and export the PRD.
+3. Choose an existing template or create one, then edit its fields and format.
+4. Generate a prototype when needed.
+5. Run technical review when needed.
+6. Generate, edit, and export the PRD.
 
-Prototype generation and technical review are optional actions after the PRD is generated.
+Prototype generation and technical review remain visible workflow stages. Click `下一步` to continue when either one is not needed.
 
 ## Local run
 
@@ -18,7 +20,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open <http://localhost:3000>. In **设置**, configure a PRD-generation model. Add an embedding model to enable LlamaIndex retrieval. Paste a Mem0 Platform key and use **测试 Mem0** after creating that key; the button saves the key and performs a scoped Mem0 search.
+Open <http://localhost:3000>. In **设置**, configure a PRD-generation model. Add an embedding model to enable LlamaIndex retrieval, and optionally add a rerank model to reorder retrieved PRDs. The 通义千问 presets use `text-embedding-v4` for embedding and `qwen3-rerank` for rerank. Paste a Mem0 Platform key and use **测试 Mem0** after creating that key.
 
 `AGENT_INTERNAL_TOKEN` and `APP_ENCRYPTION_KEY` need distinct random values:
 
@@ -27,6 +29,8 @@ openssl rand -hex 32
 ```
 
 Docker stores the SQLite database in the named `prd-data` volume.
+
+If Docker reports a timeout for `auth.docker.io`, Docker Desktop cannot reach Docker Hub. Configure the active HTTP/HTTPS proxy in Docker Desktop under **Settings → Resources → Proxies**, apply the change, restart Docker Desktop, then rerun `docker compose up --build`.
 
 ## Development
 

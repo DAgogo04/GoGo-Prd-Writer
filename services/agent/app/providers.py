@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 PRESET_BASE_URLS = {
     "deepseek": "https://api.deepseek.com/v1",
     "openai": "https://api.openai.com/v1",
+    "tongyi": "https://dashscope.aliyuncs.com/compatible-mode/v1",
 }
 
 
@@ -33,8 +34,8 @@ def provider_from_payload(payload: dict[str, str]) -> ProviderConfig:
     model = payload.get("model", "").strip()
     api_key = payload.get("api_key", "").strip()
     purpose = payload.get("purpose", "chat")
-    if purpose not in {"chat", "embedding", "memory"}:
-        raise ValueError("purpose must be chat, embedding, or memory")
+    if purpose not in {"chat", "embedding", "rerank", "memory"}:
+        raise ValueError("purpose must be chat, embedding, rerank, or memory")
     if not model or not api_key:
         raise ValueError("model and api_key are required")
     return ProviderConfig(kind=kind, model=model, api_key=api_key, base_url=base_url.rstrip("/"), purpose=purpose)

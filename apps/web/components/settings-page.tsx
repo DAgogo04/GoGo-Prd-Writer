@@ -7,7 +7,7 @@ export function SettingsPage() {
   const [providers, setProviders] = useState<ProviderPublic[]>([]);
   const [memories, setMemories] = useState<Preference[]>([]);
   const [kind, setKind] = useState("deepseek");
-  const [purpose, setPurpose] = useState<"chat" | "embedding">("chat");
+  const [purpose, setPurpose] = useState<"chat" | "embedding" | "rerank">("chat");
   const [model, setModel] = useState("deepseek-chat");
   const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com/v1");
   const [apiKey, setApiKey] = useState("");
@@ -30,14 +30,19 @@ export function SettingsPage() {
     if (value === "deepseek") { setModel("deepseek-chat"); setBaseUrl("https://api.deepseek.com/v1"); }
     if (value === "openai") { setModel("gpt-5-mini"); setBaseUrl("https://api.openai.com/v1"); }
     if (value === "custom") { setModel(""); setBaseUrl(""); }
+    if (value === "tongyi") {
+      if (purpose === "rerank") { setModel("qwen3-rerank"); setBaseUrl("https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank"); }
+      else if (purpose === "embedding") { setModel("text-embedding-v4"); setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1"); }
+      else { setModel("qwen3-flash"); setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1"); }
+    }
   }
 
-  function changePurpose(value: "chat" | "embedding") {
+  function changePurpose(value: "chat" | "embedding" | "rerank") {
     setPurpose(value);
     if (value === "embedding") {
-      setKind("custom");
-      setModel("text-embedding-3-small");
-      setBaseUrl("https://api.openai.com/v1");
+      setKind("tongyi"); setModel("text-embedding-v4"); setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
+    } else if (value === "rerank") {
+      setKind("tongyi"); setModel("qwen3-rerank"); setBaseUrl("https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank");
     } else {
       setKind("deepseek");
       setModel("deepseek-chat");
@@ -55,8 +60,8 @@ export function SettingsPage() {
       setApiKey("");
       setSavedProviderId(saved.id);
       setStatus("已保存");
-    } catch {
-      setStatus("保存失败，请检查服务是否已更新并重新启动");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "保存失败");
     } finally {
       setSaving(false);
     }
@@ -70,8 +75,8 @@ export function SettingsPage() {
       const verified = await verifyProvider(id);
       setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
       setStatus("已连接");
-    } catch {
-      setStatus("连接失败");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "连接失败");
     } finally {
       setSaving(false);
     }
@@ -96,8 +101,8 @@ export function SettingsPage() {
       setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
       setMem0Key("");
       setMem0Status("已连接");
-    } catch {
-      setMem0Status("连接失败");
+    } catch (error) {
+      setMem0Status(error instanceof Error ? error.message : "连接失败");
     } finally {
       setSaving(false);
     }
@@ -123,12 +128,12 @@ export function SettingsPage() {
         <h2 id="model-heading">模型</h2>
         <form className="settings-form" onSubmit={submit}>
           <label htmlFor="provider-purpose">用途</label>
-          <select id="provider-purpose" value={purpose} onChange={(event) => changePurpose(event.target.value as "chat" | "embedding")}>
-            <option value="chat">PRD 生成</option><option value="embedding">知识检索</option>
+          <select id="provider-purpose" value={purpose} onChange={(event) => changePurpose(event.target.value as "chat" | "embedding" | "rerank")}>
+            <option value="chat">PRD 生成</option><option value="embedding">知识检索</option><option value="rerank">重排序</option>
           </select>
           <label htmlFor="provider-kind">类型</label>
           <select id="provider-kind" value={kind} onChange={(event) => changeKind(event.target.value)}>
-            <option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="custom">自定义</option>
+            <option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="tongyi">通义千问</option><option value="custom">自定义</option>
           </select>
           <label htmlFor="provider-url">API 地址</label>
           <input id="provider-url" type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} required />
@@ -138,7 +143,7 @@ export function SettingsPage() {
           <input id="provider-key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} required />
           <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button>{savedProviderId && <button className="quiet-button" disabled={saving} type="button" onClick={() => verify()}>测试连接</button>}<span className="form-status" aria-live="polite">{status}</span></div>
         </form>
-        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? provider.purpose === "embedding" ? "检索中" : provider.purpose === "memory" ? "记忆中" : "生成中" : provider.verified ? "已连接" : "未验证"}</span><button className="quiet-button" type="button" disabled={saving} onClick={() => verify(provider.id)}>测试连接</button></li>)}</ul>}
+        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? provider.purpose === "embedding" ? "检索中" : provider.purpose === "rerank" ? "重排序中" : provider.purpose === "memory" ? "记忆中" : "生成中" : provider.verified ? "已连接" : "未验证"}</span><button className="quiet-button" type="button" disabled={saving} onClick={() => verify(provider.id)}>测试连接</button></li>)}</ul>}
       </section>
       <section className="settings-section" aria-labelledby="mem0-heading">
         <h2 id="mem0-heading">Mem0</h2>
