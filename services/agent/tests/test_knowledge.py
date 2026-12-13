@@ -32,3 +32,12 @@ def test_knowledge_base_returns_no_evidence_for_an_unrelated_query():
     knowledge.upsert(KnowledgeDocument(id="prd-1", title="Checkout", text="Payment flow", metadata={}))
 
     assert knowledge.search("enterprise billing", limit=3) == []
+
+
+def test_knowledge_search_matches_chinese_requirement_text():
+    knowledge = KnowledgeBase()
+    knowledge.upsert(KnowledgeDocument(id="seo", title="SEO 功能页", text="页面不写卖点并关注自然流量", metadata={}))
+
+    results = knowledge.search("SEO 页面卖点")
+
+    assert results[0]["document_id"] == "seo"

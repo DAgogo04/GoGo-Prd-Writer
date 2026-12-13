@@ -2,12 +2,15 @@ export type AgentBrief = {
   problem: string;
   users: string;
   metric: string;
+  evidence?: Array<Record<string, unknown>>;
   template?: string;
   provider_id?: string;
+  phase?: "retrieve" | "generate";
+  template_sections?: string;
 };
 
 export type AgentResult = {
-  status: "awaiting_input" | "needs_evidence" | "review_required";
+  status: "awaiting_input" | "needs_evidence" | "retrieved" | "review_required";
   questions?: string[];
   next_step?: "collect_requirements" | "human_review";
   draft?: string;
@@ -15,10 +18,16 @@ export type AgentResult = {
 };
 
 export type UploadedDocument = { id: string; title: string; status: "indexed" };
-export type ProviderPublic = { id: string; kind: string; model: string; base_url: string; purpose?: "chat" | "embedding"; verified?: boolean; active?: boolean };
+export type ProviderPublic = { id: string; kind: string; model: string; base_url: string; purpose?: "chat" | "embedding" | "memory"; verified?: boolean; active?: boolean };
 export type ProviderInput = ProviderPublic & { api_key: string };
 export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
 export type HistoryItem = { id: string; problem: string; draft: string; status: string; template: string; created_at: string };
+export type IntakeEvent = {
+  stage: "intake" | "accept" | "clarify" | "reject" | "retrieval" | "retrieval_complete" | "error";
+  message: string;
+  brief?: Record<string, string>;
+  sources?: Array<Record<string, unknown>>;
+};
 
 export async function runAgent(
   brief: AgentBrief,
@@ -33,13 +42,48 @@ export async function runAgent(
       problem: brief.problem.trim(),
       users: brief.users.trim(),
       metric: brief.metric.trim(),
-      evidence: [],
+      evidence: brief.evidence ?? [],
       ...(brief.template ? { template: brief.template } : {}),
       ...(brief.provider_id ? { provider_id: brief.provider_id } : {}),
+      ...(brief.phase ? { phase: brief.phase } : {}),
+      ...(brief.template_sections ? { template_sections: brief.template_sections } : {}),
     }),
   });
   if (!response.ok) throw new Error(`Agent request failed (${response.status})`);
   return (await response.json()) as AgentResult;
+}
+
+export async function streamRun(
+  conversation: Array<{ role: "user" | "assistant"; content: string }>,
+  onEvent: (event: IntakeEvent) => void,
+  documentIds: string[] = [],
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  const response = await fetcher("/api/agent/run/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ conversation, document_ids: documentIds }),
+  });
+  if (!response.ok) throw new Error(`Intake request failed (${response.status})`);
+  if (!response.body) throw new Error("Intake stream is unavailable");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const emit = (frame: string) => {
+    const data = frame.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+    if (data) onEvent(JSON.parse(data) as IntakeEvent);
+  };
+
+  while (true) {
+    const next = await reader.read();
+    buffer += decoder.decode(next.value ?? new Uint8Array(), { stream: !next.done });
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() ?? "";
+    frames.filter(Boolean).forEach(emit);
+    if (next.done) break;
+  }
+  if (buffer.trim()) emit(buffer);
 }
 
 export async function uploadDocument(
@@ -101,4 +145,18 @@ export async function listHistory(fetcher: typeof fetch = fetch): Promise<Histor
   const response = await fetcher("/api/agent/history", { cache: "no-store" });
   if (!response.ok) throw new Error(`History request failed (${response.status})`);
   return (await response.json()) as HistoryItem[];
+}
+
+export async function getIntakePrompt(fetcher: typeof fetch = fetch): Promise<string> {
+  const response = await fetcher("/api/agent/settings/intake-prompt", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Prompt request failed (${response.status})`);
+  return String((await response.json() as { prompt: string }).prompt);
+}
+
+export async function saveIntakePrompt(prompt: string, fetcher: typeof fetch = fetch): Promise<string> {
+  const response = await fetcher("/api/agent/settings/intake-prompt", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }),
+  });
+  if (!response.ok) throw new Error(`Prompt save failed (${response.status})`);
+  return String((await response.json() as { prompt: string }).prompt);
 }

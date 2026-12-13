@@ -1,16 +1,15 @@
 # PRD Writer
 
-PRD Writer turns a product request or uploaded document into a reviewable PRD.
+PRD Writer turns a product request or uploaded document into an editable PRD.
 
 ## Flow
 
-1. Describe a requirement or upload a Markdown, TXT, or DOCX file.
-2. Answer missing questions in chat.
-3. Review technical gaps or skip the check.
-4. Generate a prototype or skip it.
-5. Edit and export the PRD.
+1. Upload a requirement or write it in chat.
+2. Retrieve similar historical PRDs.
+3. Choose a template and edit its format.
+4. Generate, edit, and export the PRD.
 
-The app stores generated PRDs in history. Templates and settings are separate routes. The Agent proposes a memory from preference-like messages and asks before saving it.
+Prototype generation and technical review are optional actions after the PRD is generated.
 
 ## Local run
 
@@ -19,7 +18,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open <http://localhost:3000>. In **设置**, add a DeepSeek, OpenAI, or compatible company endpoint.
+Open <http://localhost:3000>. In **设置**, configure a PRD-generation model. Add an embedding model to enable LlamaIndex retrieval. Paste a Mem0 Platform key and use **测试 Mem0** after creating that key; the button saves the key and performs a scoped Mem0 search.
 
 `AGENT_INTERNAL_TOKEN` and `APP_ENCRYPTION_KEY` need distinct random values:
 
@@ -33,7 +32,7 @@ Docker stores the SQLite database in the named `prd-data` volume.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e 'services/agent[dev]'
+.venv/bin/pip install -e 'services/agent[dev,memory,rag]'
 npm install
 npm run test:web
 .venv/bin/pytest services/agent/tests -q

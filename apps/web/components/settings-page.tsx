@@ -1,22 +1,27 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { deletePreference, listPreferences, listProviders, Preference, ProviderPublic, saveProvider, verifyProvider } from "../lib/agent-client";
+import { deletePreference, getIntakePrompt, listPreferences, listProviders, Preference, ProviderPublic, saveIntakePrompt, saveProvider, verifyProvider } from "../lib/agent-client";
 
 export function SettingsPage() {
   const [providers, setProviders] = useState<ProviderPublic[]>([]);
   const [memories, setMemories] = useState<Preference[]>([]);
   const [kind, setKind] = useState("deepseek");
+  const [purpose, setPurpose] = useState<"chat" | "embedding">("chat");
   const [model, setModel] = useState("deepseek-chat");
   const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com/v1");
   const [apiKey, setApiKey] = useState("");
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedProviderId, setSavedProviderId] = useState("");
+  const [mem0Key, setMem0Key] = useState("");
+  const [mem0Status, setMem0Status] = useState("");
+  const [intakePrompt, setIntakePrompt] = useState("");
+  const [promptStatus, setPromptStatus] = useState("");
 
   useEffect(() => {
-    Promise.all([listProviders(), listPreferences()])
-      .then(([providerItems, memoryItems]) => { setProviders(providerItems); setMemories(memoryItems); })
+    Promise.all([listProviders(), listPreferences(), getIntakePrompt()])
+      .then(([providerItems, memoryItems, prompt]) => { setProviders(providerItems); setMemories(memoryItems); setIntakePrompt(prompt); })
       .catch(() => setStatus("无法读取设置"));
   }, []);
 
@@ -27,12 +32,25 @@ export function SettingsPage() {
     if (value === "custom") { setModel(""); setBaseUrl(""); }
   }
 
+  function changePurpose(value: "chat" | "embedding") {
+    setPurpose(value);
+    if (value === "embedding") {
+      setKind("custom");
+      setModel("text-embedding-3-small");
+      setBaseUrl("https://api.openai.com/v1");
+    } else {
+      setKind("deepseek");
+      setModel("deepseek-chat");
+      setBaseUrl("https://api.deepseek.com/v1");
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     setStatus("");
     try {
-      const saved = await saveProvider({ id: `${kind}-main`, kind, model, base_url: baseUrl, api_key: apiKey });
+      const saved = await saveProvider({ id: `${purpose}-${kind}-main`, kind, model, base_url: baseUrl, api_key: apiKey, purpose });
       setProviders((items) => [...items.filter((item) => item.id !== saved.id), saved]);
       setApiKey("");
       setSavedProviderId(saved.id);
@@ -44,12 +62,12 @@ export function SettingsPage() {
     }
   }
 
-  async function verify() {
-    if (!savedProviderId) return;
+  async function verify(id = savedProviderId) {
+    if (!id) return;
     setSaving(true);
     setStatus("");
     try {
-      const verified = await verifyProvider(savedProviderId);
+      const verified = await verifyProvider(id);
       setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
       setStatus("已连接");
     } catch {
@@ -68,12 +86,46 @@ export function SettingsPage() {
     }
   }
 
+  async function testMem0(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setMem0Status("");
+    try {
+      const saved = await saveProvider({ id: "mem0-main", kind: "mem0", model: "mem0", base_url: "https://api.mem0.ai", api_key: mem0Key, purpose: "memory" });
+      const verified = await verifyProvider(saved.id);
+      setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
+      setMem0Key("");
+      setMem0Status("已连接");
+    } catch {
+      setMem0Status("连接失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitPrompt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true); setPromptStatus("");
+    try {
+      const saved = await saveIntakePrompt(intakePrompt);
+      setIntakePrompt(saved); setPromptStatus("已保存");
+    } catch {
+      setPromptStatus("保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <main className="page-shell">
       <AppPageTitle title="设置" />
       <section className="settings-section" aria-labelledby="model-heading">
         <h2 id="model-heading">模型</h2>
         <form className="settings-form" onSubmit={submit}>
+          <label htmlFor="provider-purpose">用途</label>
+          <select id="provider-purpose" value={purpose} onChange={(event) => changePurpose(event.target.value as "chat" | "embedding")}>
+            <option value="chat">PRD 生成</option><option value="embedding">知识检索</option>
+          </select>
           <label htmlFor="provider-kind">类型</label>
           <select id="provider-kind" value={kind} onChange={(event) => changeKind(event.target.value)}>
             <option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="custom">自定义</option>
@@ -84,9 +136,25 @@ export function SettingsPage() {
           <input id="provider-model" value={model} onChange={(event) => setModel(event.target.value)} required />
           <label htmlFor="provider-key">API Key</label>
           <input id="provider-key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} required />
-          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button>{savedProviderId && <button className="quiet-button" disabled={saving} type="button" onClick={verify}>测试连接</button>}<span className="form-status" aria-live="polite">{status}</span></div>
+          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button>{savedProviderId && <button className="quiet-button" disabled={saving} type="button" onClick={() => verify()}>测试连接</button>}<span className="form-status" aria-live="polite">{status}</span></div>
         </form>
-        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? "当前模型" : provider.verified ? "已连接" : "未验证"}</span></li>)}</ul>}
+        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? provider.purpose === "embedding" ? "检索中" : provider.purpose === "memory" ? "记忆中" : "生成中" : provider.verified ? "已连接" : "未验证"}</span><button className="quiet-button" type="button" disabled={saving} onClick={() => verify(provider.id)}>测试连接</button></li>)}</ul>}
+      </section>
+      <section className="settings-section" aria-labelledby="mem0-heading">
+        <h2 id="mem0-heading">Mem0</h2>
+        <form className="settings-form" onSubmit={testMem0}>
+          <label htmlFor="mem0-key">Mem0 API Key</label>
+          <input id="mem0-key" type="password" autoComplete="new-password" value={mem0Key} onChange={(event) => setMem0Key(event.target.value)} required />
+          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">测试 Mem0</button><span className="form-status" aria-live="polite">{mem0Status}</span></div>
+        </form>
+      </section>
+      <section className="settings-section" aria-labelledby="intake-prompt-heading">
+        <h2 id="intake-prompt-heading">需求梳理 Prompt</h2>
+        <form className="settings-form" onSubmit={submitPrompt}>
+          <label htmlFor="intake-prompt">Prompt</label>
+          <textarea id="intake-prompt" value={intakePrompt} onChange={(event) => setIntakePrompt(event.target.value)} rows={10} required />
+          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">保存</button><span className="form-status" aria-live="polite">{promptStatus}</span></div>
+        </form>
       </section>
       <section className="settings-section" aria-labelledby="memory-heading">
         <h2 id="memory-heading">记忆</h2>

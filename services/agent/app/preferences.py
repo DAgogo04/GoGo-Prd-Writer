@@ -20,6 +20,9 @@ class PreferenceStore:
                 )
                 """
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS deleted_preferences (text TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY(text, scope))"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -27,6 +30,7 @@ class PreferenceStore:
     def save(self, text: str, scope: str = "global", confirmed: bool = True) -> dict[str, object]:
         preference_id = str(uuid4())
         with self._connect() as connection:
+            connection.execute("delete from deleted_preferences where text = ? and scope = ?", (text.strip(), scope.strip() or "global"))
             connection.execute(
                 "insert into preferences (id, text, scope, confirmed) values (?, ?, ?, ?)",
                 (preference_id, text.strip(), scope.strip() or "global", int(confirmed)),
@@ -40,6 +44,16 @@ class PreferenceStore:
             ).fetchall()
         return [{"id": item[0], "text": item[1], "scope": item[2], "confirmed": bool(item[3])} for item in rows]
 
+    def deleted_texts(self) -> set[str]:
+        with self._connect() as connection:
+            rows = connection.execute("select text from deleted_preferences").fetchall()
+        return {str(row[0]) for row in rows}
+
     def delete(self, preference_id: str) -> None:
         with self._connect() as connection:
+            row = connection.execute("select text, scope from preferences where id = ?", (preference_id,)).fetchone()
+            if row:
+                connection.execute(
+                    "insert or ignore into deleted_preferences(text, scope) values (?, ?)", (row[0], row[1])
+                )
             connection.execute("delete from preferences where id = ?", (preference_id,))

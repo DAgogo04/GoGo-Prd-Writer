@@ -1,17 +1,22 @@
 import os
+import json
 import secrets
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.graph import build_prd_graph
+from app.agent_settings import AgentSettingsStore
+from app.llama_rag import LlamaIndexRetriever
 from app.embeddings import OpenAICompatibleEmbeddingClient
 from app.knowledge import KnowledgeBase, KnowledgeDocument, SQLiteKnowledgeBase
 from app.model_client import OpenAICompatibleClient
+from app.memory import Mem0PreferenceStore
 from app.parsers import LocalTextParser
 from app.preferences import PreferenceStore
 from app.provider_registry import ProviderRegistry
@@ -26,6 +31,10 @@ class RunRequest(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     template: str = "standard"
     provider_id: str = ""
+    phase: str = "generate"
+    template_sections: str = ""
+    conversation: list[dict[str, str]] = Field(default_factory=list)
+    document_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class DocumentRequest(BaseModel):
@@ -50,6 +59,10 @@ class PreferenceRequest(BaseModel):
     confirmed: bool = True
 
 
+class IntakePromptRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12_000)
+
+
 def create_app(
     agent_token: str | None = None,
     knowledge_base: KnowledgeBase | None = None,
@@ -58,6 +71,9 @@ def create_app(
     preference_store: PreferenceStore | None = None,
     run_history: RunHistoryStore | None = None,
     embedding_client: OpenAICompatibleEmbeddingClient | None = None,
+    mem0_factory: Callable[[str], Mem0PreferenceStore] | None = None,
+    rag_retriever: LlamaIndexRetriever | None = None,
+    settings_store: AgentSettingsStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="PRD Writer Agent", version="0.1.0")
     prd_graph = build_prd_graph()
@@ -67,6 +83,27 @@ def create_app(
     registry = provider_registry or (ProviderRegistry(database, encryption_key) if encryption_key else None)
     generator = model_client or OpenAICompatibleClient()
     embedder = embedding_client or OpenAICompatibleEmbeddingClient()
+    rag = rag_retriever or LlamaIndexRetriever()
+    settings = settings_store or AgentSettingsStore(database)
+
+    def configured_mem0(api_key: str) -> Mem0PreferenceStore:
+        if mem0_factory:
+            return mem0_factory(api_key)
+        try:
+            from mem0 import MemoryClient
+        except ImportError as error:
+            raise RuntimeError("Mem0 is not installed") from error
+        return Mem0PreferenceStore(MemoryClient(api_key=api_key))
+
+    def active_mem0() -> Mem0PreferenceStore | None:
+        if not registry:
+            return None
+        provider = registry.active("memory")
+        return configured_mem0(provider.api_key) if provider else None
+
+    def memory_scopes(template: str) -> list[str]:
+        template_scope = {"seo-feature": "seo"}.get(template, template)
+        return list(dict.fromkeys(["global", template_scope]))
     preferences = preference_store or PreferenceStore(database)
     history = run_history or RunHistoryStore(database)
     configured_token = agent_token or os.getenv("AGENT_INTERNAL_TOKEN")
@@ -108,14 +145,37 @@ def create_app(
             {"id": f"memory:{item['id']}", "text": str(item["text"]), "title": f"Preference ({item['scope']})"}
             for item in known_preferences
         )
+        try:
+            memory = active_mem0()
+            remote_memories = [
+                item
+                for scope in memory_scopes(request.template)
+                for item in (memory.search("local", "local-user", scope, state["problem"]) if memory else [])
+            ]
+            remote_memories = [item for item in remote_memories if item not in preferences.deleted_texts()]
+            state["evidence"].extend({"id": f"mem0:{index}", "text": memory, "title": "Preference (Mem0)"} for index, memory in enumerate(remote_memories))
+        except Exception:
+            pass
+        if request.phase == "retrieve":
+            preliminary = dict(prd_graph.invoke(state))
+            if preliminary.get("status") == "awaiting_input":
+                return preliminary
+            return {"status": "retrieved", "evidence_ids": [item["id"] for item in state["evidence"]]}
         result = dict(prd_graph.invoke(state))
+        if request.provider_id and request.phase == "generate" and state["evidence"]:
+            result = {"status": "review_required", "evidence_ids": [item["id"] for item in state["evidence"]]}
         if result.get("status") == "review_required" and request.provider_id:
             if not registry:
                 raise HTTPException(status_code=503, detail="Provider encryption is not configured")
             try:
-                provider = registry.get(request.provider_id)
-            except KeyError as error:
+                selected = next(item for item in registry.list_public() if item["id"] == request.provider_id)
+            except StopIteration as error:
                 raise HTTPException(status_code=404, detail="Provider not found") from error
+            if selected["purpose"] != "chat" or not selected["verified"] or not selected["active"]:
+                raise HTTPException(status_code=422, detail="Provider must be the active verified PRD-generation model")
+            provider = registry.active("chat")
+            if not provider:
+                raise HTTPException(status_code=422, detail="Provider must be the active verified PRD-generation model")
             try:
                 result["draft"] = generator.generate(provider, state, request.template)
             except Exception as error:
@@ -124,6 +184,47 @@ def create_app(
             saved = history.save(request.problem, str(result["draft"]), str(result["status"]), request.template)
             result["run_id"] = saved["id"]
         return result
+
+    @app.post("/v1/runs/stream")
+    def stream_run(request: RunRequest, _: None = Depends(require_internal_token)) -> StreamingResponse:
+        def event(stage: str, message: str, **extra: object) -> str:
+            return f"data: {json.dumps({'stage': stage, 'message': message, **extra}, ensure_ascii=False)}\n\n"
+
+        def stream():
+            if not registry or not registry.active("chat"):
+                yield event("error", "请先在设置中测试连接 PRD 生成模型")
+                return
+            try:
+                yield event("intake", "正在梳理需求")
+                documents_by_id = {document.id: document for document in knowledge.documents()}
+                source_context = "\n\n".join(
+                    f"{documents_by_id[document_id].title}\n{documents_by_id[document_id].text[:8_000]}"
+                    for document_id in request.document_ids
+                    if document_id in documents_by_id
+                )[:16_000]
+                decision = generator.assess_intake(
+                    registry.active("chat"), request.conversation, settings.intake_prompt(), source_context
+                )
+                yield event(decision.status, decision.message, brief=decision.brief)
+                if decision.status != "accept":
+                    return
+                query = "\n".join(decision.brief.values()) or "\n".join(item.get("content", "") for item in request.conversation)
+                yield event("retrieval", "正在检索历史 PRD")
+                embedding_provider = registry.active("embedding")
+                if embedding_provider:
+                    try:
+                        sources = rag.search(knowledge.documents(), query, embedding_provider)
+                    except Exception:
+                        yield event("retrieval", "模型检索不可用，正在使用关键词匹配")
+                        sources = knowledge.search(query)
+                else:
+                    yield event("retrieval", "正在使用关键词匹配")
+                    sources = knowledge.search(query)
+                yield event("retrieval_complete", f"已找到 {len(sources)} 条相似需求", sources=sources)
+            except Exception:
+                yield event("error", "模型返回格式无效")
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.post("/v1/documents", status_code=201)
     def index_document(request: DocumentRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
@@ -167,6 +268,16 @@ def create_app(
             raise HTTPException(status_code=503, detail="Provider encryption is not configured")
         return registry.list_public()
 
+    @app.get("/v1/settings/intake-prompt")
+    def get_intake_prompt(_: None = Depends(require_internal_token)) -> dict[str, str]:
+        return {"prompt": settings.intake_prompt()}
+
+    @app.put("/v1/settings/intake-prompt")
+    def save_intake_prompt(request: IntakePromptRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
+        if not request.prompt.strip():
+            raise HTTPException(status_code=422, detail="Prompt is required")
+        return {"prompt": settings.set_intake_prompt(request.prompt.strip())}
+
     @app.post("/v1/providers", status_code=201)
     def save_provider(request: ProviderRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
         if not registry:
@@ -184,7 +295,12 @@ def create_app(
             raise HTTPException(status_code=503, detail="Provider encryption is not configured")
         try:
             provider = registry.get(provider_id)
-            generator.verify(provider)
+            if provider.purpose == "embedding":
+                embedder.embed(provider, "ping")
+            elif provider.purpose == "memory":
+                configured_mem0(provider.api_key).test_connection()
+            else:
+                generator.verify(provider)
             return registry.mark_verified(provider_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="Provider not found") from error
@@ -199,7 +315,15 @@ def create_app(
     def save_preference(request: PreferenceRequest, _: None = Depends(require_internal_token)) -> dict[str, object]:
         if not request.text.strip():
             raise HTTPException(status_code=422, detail="Preference text is required")
-        return preferences.save(request.text, request.scope, request.confirmed)
+        saved = preferences.save(request.text, request.scope, request.confirmed)
+        if request.confirmed:
+            try:
+                memory = active_mem0()
+                if memory:
+                    memory.remember("local", "local-user", request.scope, request.text)
+            except Exception:
+                pass
+        return saved
 
     @app.delete("/v1/preferences/{preference_id}", status_code=204)
     def delete_preference(preference_id: str, _: None = Depends(require_internal_token)) -> None:

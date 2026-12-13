@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deletePreference, listHistory, listPreferences, listProviders, runAgent, savePreference, saveProvider, uploadDocument, verifyProvider } from "./agent-client";
+import { deletePreference, getIntakePrompt, listHistory, listPreferences, listProviders, runAgent, saveIntakePrompt, savePreference, saveProvider, streamRun, uploadDocument, verifyProvider } from "./agent-client";
 
 describe("runAgent", () => {
   it("posts a normalized brief to the configured agent endpoint", async () => {
@@ -30,6 +30,18 @@ describe("runAgent", () => {
       evidence: [],
     });
     expect(result.status).toBe("awaiting_input");
+  });
+
+  it("requests retrieval before draft generation", async () => {
+    const calls: Array<{ body?: BodyInit | null }> = [];
+    const fetcher: typeof fetch = async (_url, init) => {
+      calls.push({ body: init?.body });
+      return new Response(JSON.stringify({ status: "retrieved", evidence_ids: ["doc:0"] }), { status: 200 });
+    };
+
+    await runAgent({ problem: "Checkout", users: "Buyer", metric: "Conversion", phase: "retrieve" }, fetcher);
+
+    expect(JSON.parse(String(calls[0].body)).phase).toBe("retrieve");
   });
 
   it("uploads a source document through the same-origin secret proxy", async () => {
@@ -121,5 +133,32 @@ describe("runAgent", () => {
   it("lists persisted PRD history", async () => {
     const fetcher: typeof fetch = async () => new Response(JSON.stringify([{ id: "r1", problem: "Checkout", draft: "# PRD", status: "review_required", template: "standard", created_at: "2026-11-27T12:00:00Z" }]));
     expect((await listHistory(fetcher))[0].problem).toBe("Checkout");
+  });
+
+  it("reads and saves the requirement-intake prompt through the proxy", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response(JSON.stringify({ prompt: "只接受完整需求" }), { status: 200 });
+    };
+
+    expect(await getIntakePrompt(fetcher)).toBe("只接受完整需求");
+    expect(await saveIntakePrompt("只接受完整需求", fetcher)).toBe("只接受完整需求");
+    expect(calls).toEqual([
+      { url: "/api/agent/settings/intake-prompt", method: undefined },
+      { url: "/api/agent/settings/intake-prompt", method: "PUT" },
+    ]);
+  });
+
+  it("streams requirement intake events through the same-origin proxy", async () => {
+    const events: string[] = [];
+    const fetcher: typeof fetch = async (url) => {
+      expect(String(url)).toBe("/api/agent/run/stream");
+      return new Response('data: {"stage":"intake","message":"正在梳理需求"}\n\ndata: {"stage":"reject","message":"无关"}\n\n', { status: 200 });
+    };
+
+    await streamRun([{ role: "user", content: "哈哈" }], (event) => events.push(event.stage), [], fetcher);
+
+    expect(events).toEqual(["intake", "reject"]);
   });
 });

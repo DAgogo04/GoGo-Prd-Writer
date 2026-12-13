@@ -48,3 +48,30 @@ def test_openai_compatible_client_verifies_a_provider_without_returning_the_key(
     assert captured["url"] == "https://ai.company.test/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer secret"
     assert captured["json"]["max_tokens"] == 1
+
+
+def test_openai_compatible_client_asks_the_model_to_assess_intake_as_json():
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"status":"reject","message":"无关"}'}}]}
+
+    def fake_post(url, **kwargs):
+        captured.update({"url": url, **kwargs})
+        return FakeResponse()
+
+    result = OpenAICompatibleClient(post=fake_post).assess_intake(
+        ProviderConfig("custom", "company-model", "secret", "https://ai.company.test/v1"),
+        [{"role": "user", "content": "哈哈"}],
+        "Only assess requirements.",
+        "附件需求正文",
+    )
+
+    assert result.status == "reject"
+    assert captured["url"] == "https://ai.company.test/v1/chat/completions"
+    assert "Only assess requirements." in captured["json"]["messages"][0]["content"]
+    assert "附件需求正文" in captured["json"]["messages"][1]["content"]

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const links = [
-  { href: "/history", label: "历史需求" },
+  { href: "/history", label: "历史 PRD" },
   { href: "/templates", label: "模板" },
   { href: "/settings", label: "设置" },
 ];

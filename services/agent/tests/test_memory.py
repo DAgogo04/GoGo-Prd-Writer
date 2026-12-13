@@ -33,8 +33,8 @@ def test_mem0_adapter_scopes_writes_and_filters_search_by_project():
         def __init__(self) -> None:
             self.add_call: dict[str, object] | None = None
 
-        def add(self, fact: str, **kwargs: object) -> None:
-            self.add_call = {"fact": fact, **kwargs}
+        def add(self, messages: list[dict[str, str]], **kwargs: object) -> None:
+            self.add_call = {"messages": messages, **kwargs}
 
         def search(self, query: str, **kwargs: object) -> dict[str, object]:
             assert query == "previous requirement"
@@ -51,7 +51,7 @@ def test_mem0_adapter_scopes_writes_and_filters_search_by_project():
     memory.remember("team-a", "pm-1", "seo-feature", "Skip value propositions.")
 
     assert client.add_call == {
-        "fact": "Skip value propositions.",
+        "messages": [{"role": "user", "content": "Skip value propositions."}],
         "user_id": "team-a:pm-1",
         "metadata": {"workspace_id": "team-a", "project_id": "seo-feature"},
     }

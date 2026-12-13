@@ -35,3 +35,10 @@ def test_sqlite_knowledge_falls_back_to_keywords_when_no_vector_exists(tmp_path:
     store.upsert(KnowledgeDocument(id="checkout", title="Checkout", text="Returning customer payment", metadata={}))
 
     assert store.search("checkout", query_embedding=[1.0, 0.0])[0]["id"] == "checkout:0"
+
+
+def test_sqlite_knowledge_lists_indexed_documents(tmp_path: Path):
+    store = SQLiteKnowledgeBase(tmp_path / "knowledge.db")
+    store.upsert(KnowledgeDocument(id="checkout", title="Checkout", text="Payment flow", metadata={"source": "upload"}))
+
+    assert store.documents() == [KnowledgeDocument(id="checkout", title="Checkout", text="Payment flow", metadata={"source": "upload"})]

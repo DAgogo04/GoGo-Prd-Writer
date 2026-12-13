@@ -43,13 +43,17 @@ class Mem0PreferenceStore:
     def __init__(self, client: Any) -> None:
         self._client = client
 
+    def test_connection(self) -> bool:
+        self._client.search("connection check", user_id="prd-writer")
+        return True
+
     @staticmethod
     def _scope(workspace_id: str, user_id: str) -> str:
         return f"{workspace_id}:{user_id}"
 
     def remember(self, workspace_id: str, user_id: str, project_id: str, fact: str) -> None:
         self._client.add(
-            fact,
+            [{"role": "user", "content": fact}],
             user_id=self._scope(workspace_id, user_id),
             metadata={"workspace_id": workspace_id, "project_id": project_id},
         )

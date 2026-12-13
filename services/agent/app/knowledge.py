@@ -15,7 +15,10 @@ class KnowledgeDocument:
 
 
 def _terms(value: str) -> set[str]:
-    return {term for term in re.findall(r"[a-z0-9]+", value.lower()) if len(term) > 2}
+    latin_terms = {term for term in re.findall(r"[a-z0-9]+", value.lower()) if len(term) > 2}
+    chinese = "".join(re.findall(r"[\u4e00-\u9fff]", value))
+    chinese_terms = {chinese[index:index + 2] for index in range(len(chinese) - 1)}
+    return latin_terms | chinese_terms
 
 
 class KnowledgeBase:
@@ -41,6 +44,9 @@ class KnowledgeBase:
                 ranked.append((score, document))
         ranked.sort(key=lambda item: (-item[0], item[1].id))
         return [_result(document) for _, document in ranked[:limit]]
+
+    def documents(self) -> list[KnowledgeDocument]:
+        return [document for document, _ in self._documents.values()]
 
 
 class SQLiteKnowledgeBase(KnowledgeBase):
@@ -103,6 +109,11 @@ class SQLiteKnowledgeBase(KnowledgeBase):
             {"id": f"{document_id}:0", "document_id": document_id, "title": title, "text": text}
             for _, document_id, title, text in ranked[:limit]
         ]
+
+    def documents(self) -> list[KnowledgeDocument]:
+        with self._connect() as connection:
+            rows = connection.execute("select id, title, text, metadata from documents order by id").fetchall()
+        return [KnowledgeDocument(id=item[0], title=item[1], text=item[2], metadata=json.loads(item[3])) for item in rows]
 
 
 def _result(document: KnowledgeDocument) -> dict[str, str]:

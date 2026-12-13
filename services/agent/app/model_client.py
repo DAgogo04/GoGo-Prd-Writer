@@ -4,6 +4,7 @@ from typing import Any, Callable
 import httpx
 
 from app.providers import ProviderConfig
+from app.intake import IntakeDecision, parse_intake_decision
 
 
 TEMPLATE_RULES = {
@@ -19,6 +20,9 @@ class OpenAICompatibleClient:
 
     def generate(self, provider: ProviderConfig, state: dict[str, Any], template: str) -> str:
         instruction = TEMPLATE_RULES.get(template, TEMPLATE_RULES["standard"])
+        sections = str(state.get("template_sections", "")).strip()
+        if sections:
+            instruction = f"{instruction} Use these user-edited sections exactly: {sections}"
         evidence = json.dumps(state.get("evidence", []), ensure_ascii=False)
         response = self._post(
             f"{provider.base_url}/chat/completions",
@@ -44,3 +48,23 @@ class OpenAICompatibleClient:
             timeout=20,
         )
         response.raise_for_status()
+
+    def assess_intake(
+        self,
+        provider: ProviderConfig,
+        conversation: list[dict[str, str]],
+        prompt: str,
+        source_context: str = "",
+    ) -> IntakeDecision:
+        messages = [{"role": "system", "content": prompt}]
+        if source_context:
+            messages.append({"role": "system", "content": f"Uploaded requirement sources:\n{source_context}"})
+        messages.extend(conversation)
+        response = self._post(
+            f"{provider.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
+            json={"model": provider.model, "temperature": 0, "messages": messages},
+            timeout=60,
+        )
+        response.raise_for_status()
+        return parse_intake_decision(str(response.json()["choices"][0]["message"]["content"]))

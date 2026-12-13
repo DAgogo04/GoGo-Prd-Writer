@@ -1,12 +1,12 @@
-export type ProductStage = "requirements" | "retrieval" | "technical_review" | "prototype" | "prd";
-export type StepStatus = "complete" | "current" | "upcoming" | "skipped";
+export type ProductStage = "upload" | "history" | "template" | "prd";
+export type StepStatus = "complete" | "current" | "upcoming";
 
-const stages: ProductStage[] = ["requirements", "retrieval", "technical_review", "prototype", "prd"];
+const stages: ProductStage[] = ["upload", "history", "template"];
 
-export function progressForStage(stage: ProductStage, skipped: ReadonlySet<ProductStage>): StepStatus[] {
+export function progressForStage(stage: ProductStage): StepStatus[] {
   const activeIndex = stages.indexOf(stage);
   return stages.map((item, index) => {
-    if (skipped.has(item)) return "skipped";
+    if (stage === "prd") return "complete";
     if (index < activeIndex) return "complete";
     if (index === activeIndex) return "current";
     return "upcoming";
