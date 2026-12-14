@@ -17,7 +17,7 @@ export type AgentResult = {
   evidence_ids?: string[];
 };
 
-export type UploadedDocument = { id: string; title: string; status: "indexed" };
+export type UploadedDocument = { id: string; title: string; status?: "indexed"; index_status: "vectorized" | "keyword" };
 export type ProviderPublic = { id: string; kind: string; model: string; base_url: string; purpose?: "chat" | "embedding" | "rerank" | "memory"; verified?: boolean; active?: boolean };
 export type ProviderInput = ProviderPublic & { api_key: string };
 export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
@@ -103,6 +103,12 @@ export async function uploadDocument(
   const response = await fetcher(endpoint, { method: "POST", body: formData });
   if (!response.ok) throw await agentError(response, "Document upload failed");
   return (await response.json()) as UploadedDocument;
+}
+
+export async function listDocuments(fetcher: typeof fetch = fetch): Promise<UploadedDocument[]> {
+  const response = await fetcher("/api/agent/documents", { cache: "no-store" });
+  if (!response.ok) throw await agentError(response, "Document request failed");
+  return (await response.json()) as UploadedDocument[];
 }
 
 export async function listProviders(fetcher: typeof fetch = fetch): Promise<ProviderPublic[]> {

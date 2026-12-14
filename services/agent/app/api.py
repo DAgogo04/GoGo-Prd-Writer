@@ -16,7 +16,7 @@ from app.llama_rag import LlamaIndexRetriever
 from app.embeddings import OpenAICompatibleEmbeddingClient
 from app.knowledge import KnowledgeBase, KnowledgeDocument, SQLiteKnowledgeBase
 from app.model_client import OpenAICompatibleClient
-from app.memory import Mem0PreferenceStore
+from app.memory import Mem0PlatformClient, Mem0PreferenceStore
 from app.parsers import LocalTextParser
 from app.preferences import PreferenceStore
 from app.provider_registry import ProviderRegistry
@@ -101,11 +101,7 @@ def create_app(
     def configured_mem0(api_key: str) -> Mem0PreferenceStore:
         if mem0_factory:
             return mem0_factory(api_key)
-        try:
-            from mem0 import MemoryClient
-        except ImportError as error:
-            raise RuntimeError("Mem0 is not installed") from error
-        return Mem0PreferenceStore(MemoryClient(api_key=api_key))
+        return Mem0PreferenceStore(Mem0PlatformClient(api_key))
 
     def active_mem0() -> Mem0PreferenceStore | None:
         if not registry:
@@ -248,8 +244,13 @@ def create_app(
     @app.post("/v1/documents", status_code=201)
     def index_document(request: DocumentRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
         document = KnowledgeDocument(**request.model_dump())
-        knowledge.upsert(document, embedding=_embed_document(document.text))
-        return {"id": request.id, "status": "indexed"}
+        embedding = _embed_document(document.text)
+        knowledge.upsert(document, embedding=embedding)
+        return {"id": request.id, "title": request.title, "status": "indexed", "index_status": "vectorized" if embedding else "keyword"}
+
+    @app.get("/v1/documents")
+    def list_documents(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:
+        return knowledge.document_summaries()
 
     @app.post("/v1/documents/upload", status_code=201)
     async def upload_document(
@@ -278,8 +279,9 @@ def create_app(
                 text=parsed.text,
                 metadata=parsed.metadata,
             )
-        knowledge.upsert(document, embedding=_embed_document(document.text))
-        return {"id": document_id, "title": parsed.title, "status": "indexed"}
+        embedding = _embed_document(document.text)
+        knowledge.upsert(document, embedding=embedding)
+        return {"id": document_id, "title": parsed.title, "status": "indexed", "index_status": "vectorized" if embedding else "keyword"}
 
     @app.get("/v1/providers")
     def list_providers(_: None = Depends(require_internal_token)) -> list[dict[str, object]]:

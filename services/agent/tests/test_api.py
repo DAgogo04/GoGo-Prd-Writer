@@ -139,6 +139,24 @@ def test_markdown_upload_is_parsed_and_immediately_searchable(tmp_path):
     assert result.json()["evidence_ids"] == [f"{uploaded.json()['id']}:0"]
 
 
+def test_uploaded_document_reports_its_retrieval_state_and_is_listed(tmp_path):
+    registry = ProviderRegistry(tmp_path / "settings.db", "secret")
+    registry.save_verified("embedding", provider_from_payload({"kind": "custom", "model": "embed", "api_key": "key", "base_url": "https://ai.company.test/v1", "purpose": "embedding"}))
+
+    class FakeEmbeddings:
+        def embed(self, provider, text):
+            return [0.1, 0.2]
+
+    client = TestClient(create_app(agent_token="test-token", knowledge_base=KnowledgeBase(), provider_registry=registry, embedding_client=FakeEmbeddings()))
+    headers = {"X-Internal-Token": "test-token"}
+
+    uploaded = client.post("/v1/documents/upload", files={"file": ("seo.md", b"# SEO page\n\nKeyword guidance", "text/markdown")}, headers=headers)
+    documents = client.get("/v1/documents", headers=headers)
+
+    assert uploaded.json()["index_status"] == "vectorized"
+    assert documents.json() == [{"id": uploaded.json()["id"], "title": "SEO page", "index_status": "vectorized"}]
+
+
 def test_provider_configuration_is_encrypted_and_never_returns_key(tmp_path):
     registry = ProviderRegistry(tmp_path / "settings.db", "encryption-secret")
     client = TestClient(create_app(agent_token="secret", provider_registry=registry))

@@ -1,6 +1,8 @@
 from collections import defaultdict
 from typing import Any, Protocol
 
+import httpx
+
 
 class PreferenceStore(Protocol):
     def remember(self, workspace_id: str, user_id: str, project_id: str, fact: str) -> None: ...
@@ -44,7 +46,7 @@ class Mem0PreferenceStore:
         self._client = client
 
     def test_connection(self) -> bool:
-        self._client.search("connection check", user_id="prd-writer")
+        self._client.search("connection check", filters={"user_id": "prd-writer"})
         return True
 
     @staticmethod
@@ -59,10 +61,38 @@ class Mem0PreferenceStore:
         )
 
     def search(self, workspace_id: str, user_id: str, project_id: str, query: str) -> list[str]:
-        response = self._client.search(query, user_id=self._scope(workspace_id, user_id))
+        response = self._client.search(
+            query,
+            filters={"user_id": self._scope(workspace_id, user_id), "project_id": project_id},
+        )
         results = response.get("results", response) if isinstance(response, dict) else response
         return [
             item["memory"]
             for item in results
             if item.get("metadata", {}).get("project_id") == project_id
         ]
+
+
+class Mem0PlatformClient:
+    """Small Mem0 Platform client that avoids bringing a second vector stack into the agent image."""
+
+    def __init__(self, api_key: str, post: Any = httpx.post) -> None:
+        self._api_key = api_key
+        self._post = post
+
+    def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        response = self._post(
+            f"https://api.mem0.ai/v3/memories/{path}/",
+            headers={"Authorization": f"Token {self._api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+        return body if isinstance(body, dict) else {"results": body}
+
+    def add(self, messages: list[dict[str, str]], **kwargs: Any) -> dict[str, Any]:
+        return self._post_json("add", {"messages": messages, **kwargs})
+
+    def search(self, query: str, **kwargs: Any) -> dict[str, Any]:
+        return self._post_json("search", {"query": query, **kwargs})

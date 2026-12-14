@@ -38,7 +38,7 @@ def test_mem0_adapter_scopes_writes_and_filters_search_by_project():
 
         def search(self, query: str, **kwargs: object) -> dict[str, object]:
             assert query == "previous requirement"
-            assert kwargs["user_id"] == "team-a:pm-1"
+            assert kwargs["filters"] == {"user_id": "team-a:pm-1", "project_id": "seo-feature"}
             return {
                 "results": [
                     {"memory": "Skip value propositions.", "metadata": {"project_id": "seo-feature"}},

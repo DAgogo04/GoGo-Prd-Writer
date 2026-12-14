@@ -48,6 +48,12 @@ class KnowledgeBase:
     def documents(self) -> list[KnowledgeDocument]:
         return [document for document, _ in self._documents.values()]
 
+    def document_summaries(self) -> list[dict[str, str]]:
+        return [
+            {"id": document.id, "title": document.title, "index_status": "vectorized" if embedding else "keyword"}
+            for document, embedding in self._documents.values()
+        ]
+
 
 class SQLiteKnowledgeBase(KnowledgeBase):
     """Small-installation RAG store that survives restarts without another service."""
@@ -114,6 +120,14 @@ class SQLiteKnowledgeBase(KnowledgeBase):
         with self._connect() as connection:
             rows = connection.execute("select id, title, text, metadata from documents order by id").fetchall()
         return [KnowledgeDocument(id=item[0], title=item[1], text=item[2], metadata=json.loads(item[3])) for item in rows]
+
+    def document_summaries(self) -> list[dict[str, str]]:
+        with self._connect() as connection:
+            rows = connection.execute("select id, title, embedding from documents order by id").fetchall()
+        return [
+            {"id": item[0], "title": item[1], "index_status": "vectorized" if item[2] else "keyword"}
+            for item in rows
+        ]
 
 
 def _result(document: KnowledgeDocument) -> dict[str, str]:

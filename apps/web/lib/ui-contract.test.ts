@@ -21,7 +21,15 @@ describe("chat-first UI contract", () => {
     expect(workbench).toContain("需求上传");
     expect(workbench).toContain("相似历史需求");
     expect(workbench).toContain("模板选择");
+    expect(workbench).toContain("加载示例");
+    expect(workbench).toContain("查看流程");
     expect(workbench).not.toContain("可跳过");
+  });
+
+  it("supports keyboard sending and pasted images in editable text fields", () => {
+    expect(workbench).toContain("onKeyDown");
+    expect(workbench).toContain("onPaste");
+    expect(templates).toContain("onPaste");
   });
 
   it("removes implementation copy and legacy dashboard panels", () => {
