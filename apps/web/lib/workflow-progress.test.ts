@@ -14,18 +14,10 @@ describe("progressForStage", () => {
     ]);
   });
 
-  it("keeps prototype and technical review as explicit stages", () => {
-    expect(progressForStage("prd")).toEqual([
-      "complete", "complete", "complete", "current", "upcoming", "upcoming",
-    ]);
-    expect(progressForStage("technical_review")).toEqual([
-      "complete", "complete", "complete", "complete", "upcoming", "current",
-    ]);
-  });
-
-  it("marks completed primary stages before the PRD", () => {
-    expect(progressForStage("technical_review")).toEqual([
-      "complete", "complete", "complete", "complete", "upcoming", "current",
+  it.each(["prototype", "technical_review", "prd"] as const)("places %s in sequence", stage => {
+    const index = {prototype: 3, technical_review: 4, prd: 5}[stage];
+    expect(progressForStage(stage)).toEqual([
+      ...Array(index).fill("complete"), "current", ...Array(5-index).fill("upcoming"),
     ]);
   });
 });
