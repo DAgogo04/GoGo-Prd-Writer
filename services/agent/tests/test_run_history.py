@@ -19,3 +19,12 @@ def test_history_keeps_prototype_after_restart(tmp_path):
     path = tmp_path / "prd.db"
     RunHistoryStore(path).save("a", "body", "done", "seo", "data:image/png;base64,abcd")
     assert RunHistoryStore(path).list()[0]["prototype_png"] == "data:image/png;base64,abcd"
+
+def test_save_edits_updates_the_same_prd(tmp_path):
+    store = RunHistoryStore(tmp_path / "prd.db")
+    run = store.save("a", "original", "done", "seo")
+    assert store.update(run["id"], "edited", "png")
+    assert len(store.list()) == 1
+    assert store.list()[0]["draft"] == "edited"
+    assert store.list()[0]["prototype_png"] == "png"
+    assert not store.update("unknown", "other", "")

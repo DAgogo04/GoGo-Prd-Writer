@@ -9,3 +9,13 @@ export async function GET() {
     cache: "no-store",
   }));
 }
+
+export async function PUT(request: Request) {
+  const url = process.env.AGENT_URL;
+  const token = process.env.AGENT_INTERNAL_TOKEN;
+  if (!url || !token) return agentUnavailable();
+  const body = await request.text();
+  return forwardAgent(() => fetch(`${url.replace(/\/$/, "")}/v1/history`, {
+    method: "PUT", headers: { "X-Internal-Token": token, "Content-Type": "application/json" }, body,
+  }));
+}

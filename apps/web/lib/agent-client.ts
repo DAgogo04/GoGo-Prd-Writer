@@ -14,6 +14,7 @@ export type AgentResult = {
   status: "awaiting_input" | "needs_evidence" | "retrieved" | "review_required";
   questions?: string[];
   next_step?: "collect_requirements" | "human_review";
+  run_id?: string;
   draft?: string;
   artifact?: string;
   evidence_ids?: string[];

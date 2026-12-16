@@ -38,8 +38,8 @@ describe("chat-first UI contract", () => {
     }
   });
 
-  it("offers a connection test for every saved provider", () => {
-    expect(settings).toContain("verify(provider.id)");
+  it("keeps verification beside the selected model", () => {
+    expect(settings).toContain("verify(current.id)");
     expect(settings).toContain("知识检索");
   });
 

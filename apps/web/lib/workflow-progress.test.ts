@@ -15,17 +15,17 @@ describe("progressForStage", () => {
   });
 
   it("keeps prototype and technical review as explicit stages", () => {
-    expect(progressForStage("prototype")).toEqual([
+    expect(progressForStage("prd")).toEqual([
       "complete", "complete", "complete", "current", "upcoming", "upcoming",
     ]);
-    expect(progressForStage("prd")).toEqual([
-      "complete", "complete", "complete", "complete", "complete", "current",
+    expect(progressForStage("technical_review")).toEqual([
+      "complete", "complete", "complete", "complete", "upcoming", "current",
     ]);
   });
 
   it("marks completed primary stages before the PRD", () => {
-    expect(progressForStage("prd")).toEqual([
-      "complete", "complete", "complete", "complete", "complete", "current",
+    expect(progressForStage("technical_review")).toEqual([
+      "complete", "complete", "complete", "complete", "upcoming", "current",
     ]);
   });
 });

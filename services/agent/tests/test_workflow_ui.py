@@ -12,6 +12,9 @@ def test_chat_memory_across_sessions(tmp_path):
         return client.post("/v1/runs/stream", headers=headers, json={"conversation":[{"role":"user","content":text}]}).text
     assert "已记住" in ask("记住我是evoto的产品经理")
     assert "evoto" in ask("我是什么产品的产品经理？")
+    assert "evoto" in ask("还记得我在哪家公司工作吗？")
+    assert "已记住" in ask("以后 SEO 功能页默认不写卖点")
+    assert "卖点" in ask("你记住了哪些偏好？")
     assert "retrieval" not in ask("我是谁")
 
 def test_product_ui_uses_model_and_skill(tmp_path):

@@ -8,9 +8,9 @@ from app.intake import IntakeDecision, parse_intake_decision
 
 
 TEMPLATE_RULES = {
-    "standard": "Use a standard feature PRD with background, goals, scope, user stories, acceptance criteria, metrics, risks, and open questions.",
-    "seo-feature": "Write an SEO feature-page PRD and omit a selling-points section unless the supplied evidence explicitly requires one.",
-    "experiment": "Write an experiment PRD with hypothesis, variants, guardrails, sample assumptions, metrics, and rollout criteria.",
+    "standard": "说明背景、目标、范围、用户故事、验收标准、指标、风险与待确认项。",
+    "seo-feature": "撰写 SEO 功能页需求，默认不写卖点，除非本次明确要求。",
+    "experiment": "写明假设、分组、护栏指标、样本假设和上线判定条件。",
 }
 
 
@@ -22,7 +22,7 @@ class OpenAICompatibleClient:
         instruction = TEMPLATE_RULES.get(template, TEMPLATE_RULES["standard"])
         sections = str(state.get("template_sections", "")).strip()
         if sections:
-            instruction = f"{instruction} Use these user-edited sections exactly: {sections}"
+            instruction = f"{instruction} 章节和格式以用户编辑内容为准： {sections}"
         evidence = json.dumps(state.get("evidence", []), ensure_ascii=False)
         response = self._post(
             f"{provider.base_url}/chat/completions",
@@ -31,8 +31,8 @@ class OpenAICompatibleClient:
                 "model": provider.model,
                 "temperature": 0.2,
                 "messages": [
-                    {"role": "system", "content": f"You are a senior product manager. {instruction} Ground every claim in supplied evidence; label assumptions and write Markdown."},
-                    {"role": "user", "content": f"Problem: {state.get('problem', '')}\nUsers: {state.get('users', '')}\nMetric: {state.get('metric', '')}\nEvidence: {evidence}"},
+                    {"role": "system", "content": f"你是资深产品经理。用简体中文撰写 Markdown 需求文档，首行用简短一级标题。{instruction} 逐项描述触发条件、用户操作、系统反馈和可验证的验收结果。优先遵循本次明确要求。历史文档仅作参考，不要照搬其他业务的指标、数据表或承诺。未知项标为待确认。只输出正文。"},
+                    {"role": "user", "content": f"需求：{state.get('problem', '')}\n使用者：{state.get('users', '')}\n验收目标：{state.get('metric', '')}\n参考资料：{evidence}"},
                 ],
             },
             timeout=60,
@@ -58,7 +58,7 @@ class OpenAICompatibleClient:
     ) -> IntakeDecision:
         messages = [{"role": "system", "content": prompt}]
         if source_context:
-            messages.append({"role": "system", "content": f"Uploaded requirement sources:\n{source_context}"})
+            messages.append({"role": "system", "content": f"需求资料：\n{source_context}"})
         messages.extend(conversation)
         response = self._post(
             f"{provider.base_url}/chat/completions",

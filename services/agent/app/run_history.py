@@ -53,3 +53,9 @@ class RunHistoryStore:
             ).fetchall()
         fields = ("id", "problem", "draft", "status", "template", "prototype_png", "created_at")
         return [dict(zip(fields, row, strict=True)) for row in rows]
+
+    def update(self, run_id: str, draft: str, png: str) -> bool:
+        with self._connect() as connection:
+            return connection.execute(
+                "update run_history set draft = ?, prototype_png = ? where id = ?", (draft, png, run_id)
+            ).rowcount == 1

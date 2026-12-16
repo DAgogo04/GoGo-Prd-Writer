@@ -41,6 +41,12 @@ class RunRequest(BaseModel):
     document_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
+class HistoryEdit(BaseModel):
+    id: str
+    draft: str = Field(min_length=1, max_length=500_000)
+    prototype_png: str = Field(default="", max_length=12_000_000, pattern=r"^(data:image/png;base64,[a-zA-Z0-9+/]+=*)?$")
+
+
 class DocumentRequest(BaseModel):
     id: str
     title: str
@@ -216,17 +222,20 @@ def create_app(
             last = request.conversation[-1] if request.conversation else {}
             text = last.get("content", "").strip() if last.get("role") == "user" else ""
             facts = [str(p["text"]) for p in preferences.confirmed() if p["scope"] == "global"]
-            command = re.fullmatch(r"(?:请|帮我|请帮我)?记住[：:,， ]*(.+)", text, re.S)
-            if command and command[1].strip() and not command[1].startswith(("密码", "账号", "登录状态")) and not text.endswith(("?", "？", "吗")):
-                fact = command[1].strip()
-                if fact not in facts:
+            clean = text.strip(" ，。！!").strip()
+            question = re.search(r"[?？]|吗$|什么|哪家|哪个|哪款|哪些|是谁|还记得|还记不记得", clean)
+            if question and re.search(r"我是谁|我(?:是|在|的|负责).{0,12}(?:产品经理|公司|产品|职位|工作|身份|名字|职业|角色)|偏好|记住了什么|记得我", clean) and not re.search(r"帮我写|生成.*PRD|新增|上线", clean):
+                identity = [f for f in facts if f.startswith(("我是", "我在", "我叫", "我负责")) or "产品经理" in f]
+                answer = facts if re.search("偏好|记住了什么", clean) else identity[-1:]
+                yield event("memory", "你之前说过：" + "；".join(answer) if answer else "还没有记录这条信息。")
+                return
+            command = re.fullmatch(r"(?:请帮我|请你|帮我|麻烦你|请|你要|你)?(?:记住|记一下|记下|记得)[：:,， ]*(.+)", clean, re.S)
+            statement = re.fullmatch(r"(?:我是[^，。！？\n]{1,60}(?:产品经理|设计师|工程师|PM)|(?:以后|今后|我偏好|我习惯|默认).{1,180})", clean, re.I)
+            if (command or statement) and not question and not re.search(r"记住(?:密码|账号|登录状态)|API[ _]?Key|令牌|密钥|密码", clean, re.I):
+                fact = (command[1] if command else clean).strip()
+                if fact and fact not in facts:
                     save_preference(PreferenceRequest(text=fact))
                 yield event("memory", "已记住：" + fact)
-                return
-            if re.fullmatch(r"(?:你还?记得)?我(?:是谁|是什么产品的产品经理|是哪(?:个|款)产品的产品经理|的身份|有什么偏好|的偏好是什么|是做什么的)(?:吗)?[？?。]*", text):
-                identity = [f for f in facts if f.startswith("我是") or "产品经理" in f]
-                answer = facts if "偏好" in text else identity[-1:]
-                yield event("memory", "你之前说过：" + "；".join(answer) if answer else "还没有记录这条信息。")
                 return
             if not registry or not registry.active("chat"):
                 yield event("error", "请先在设置中测试连接 PRD 生成模型")
@@ -407,6 +416,12 @@ def create_app(
     @app.delete("/v1/preferences/{preference_id}", status_code=204)
     def delete_preference(preference_id: str, _: None = Depends(require_internal_token)) -> None:
         preferences.delete(preference_id)
+
+    @app.put("/v1/history")
+    def edit_history(request: HistoryEdit, _: None = Depends(require_internal_token)):
+        if not history.update(request.id, request.draft, request.prototype_png):
+            raise HTTPException(404, "未找到这份 PRD")
+        return {"id": request.id}
 
     @app.get("/v1/history")
     def list_history(_: None = Depends(require_internal_token)) -> list[dict[str, str]]:

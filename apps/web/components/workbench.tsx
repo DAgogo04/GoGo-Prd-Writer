@@ -14,7 +14,7 @@ type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
 type Brief = { problem: string; users: string; metric: string };
 type Source = Record<string, unknown>;
 
-const stageLabels = ["需求上传", "相似历史需求", "模板选择", "原型生成", "技术质疑", "PRD"];
+const stageLabels = ["需求上传", "相似历史需求", "模板选择", "PRD", "原型生成", "技术质疑"];
 
 export function Workbench() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -35,9 +35,11 @@ export function Workbench() {
   const [error, setError] = useState("");
   const [pastedImages, setPastedImages] = useState<File[]>([]);
   const [previewMode, setPreviewMode] = useState(false);
-  const progress = useMemo(() => progressForStage(stage), [stage]);
   const [editing, setEditing] = useState(false);
   const [review, setReview] = useState("");
+  const [runId,setRunId] = useState("");
+  const [saved,setSaved] = useState("");
+  const progress = useMemo(()=>progressForStage(stage,!!prototype,!!review),[stage,prototype,review]);
   const titles = uniqueSources(sources);
   const context = { ...brief, template: templateId, template_sections: [sections,format].join("\n"), provider_id: providerId };
 
@@ -137,19 +139,33 @@ export function Workbench() {
     try {
       const result = await runAgent({ ...brief, problem: brief.problem || messages.filter((item) => item.role === "user").map((item) => item.content).join("\n"), evidence: [...sources, ...(review ? [{id:"review",title:"待确认的技术问题",text:review}] : [])], template: templateId, template_sections: [sections, format].filter(Boolean).join("\n"), provider_id: providerId, phase: "generate", prototype_png: prototype });
       if (!result.draft) throw new Error("未生成 PRD");
-      setDraft(result.draft); setStage("prd");
+      setRunId(result.run_id ?? ""); setDraft(result.draft); setStage("prd");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "生成失败"); }
     finally { setBusy(false); }
   }
 
 
+  async function persist(png = prototype) {
+    if (!runId || previewMode) return;
+    const response = await fetch("/api/agent/history",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:runId,draft,prototype_png:png})});
+    if (!response.ok) throw Error("保存失败，请重试");
+    setSaved(draft);
+  }
+
+  async function finishEditing() {
+    setBusy(true); setError("");
+    try { await persist(); setEditing(false); }
+    catch { setError("保存失败，请重试"); }
+    finally { setBusy(false); }
+  }
+
   async function generateStage(phase: "prototype" | "technical-review") {
     if (previewMode) return;
     setBusy(true); setError("");
     try {
-      const {artifact} = await runAgent({...context, phase});
+      const {artifact} = await runAgent({...context, problem:"以以下已编辑的 PRD 为准：\n"+draft, phase});
       if (!artifact) throw Error("未收到结果，请重试");
-      if (phase === "prototype") setPrototype(await renderPng(artifact));
+      if (phase === "prototype") { const png=await renderPng(artifact); setPrototype(png); await persist(png); }
       else setReview(artifact);
     } catch (e) { setError(e instanceof Error ? e.message : "生成失败"); }
     finally { setBusy(false); }
@@ -160,7 +176,7 @@ export function Workbench() {
   return <main className="chat-shell">
     <nav className="progress-shell" aria-label="PRD 生成进度"><ol className="progress-list">
       {stageLabels.map((label,i)=><li key={label} className={"progress-step progress-"+progress[i]} aria-current={stage===demoStages[i]?"step":undefined}>
-        <button disabled={busy || (!previewMode && (progress[i]!=="complete" || i===1 || stage==="prd"))} onClick={()=>setStage(demoStages[i])}>
+        <button disabled={busy || (!previewMode && (runId ? i<3 || editing : i!==0 || stage==="upload"))} onClick={()=>setStage(demoStages[i])}>
           <span aria-hidden="true" className="progress-node">{progress[i]==="complete"?"✓":i+1}</span>{label}
         </button></li>)}
     </ol></nav>
@@ -177,19 +193,24 @@ export function Workbench() {
         <div className="choices">{templates.map(t=><button key={t.id} aria-pressed={templateId===t.id} onClick={()=>chooseTemplate(t.id)}>{t.name}</button>)}</div>
         <label>章节结构<textarea value={sections} onChange={e=>setSections(e.target.value)} onPaste={e=>pasteImageMarker(e,setSections,sections)} rows={6}/></label>
         <label>格式要求<textarea value={format} onChange={e=>setFormat(e.target.value)} onPaste={e=>pasteImageMarker(e,setFormat,format)} placeholder="例如，不写卖点，验收标准用表格" rows={2}/></label>
-        <div className="stage-actions"><button className="primary-button" disabled={!sections.trim()} onClick={()=>{if(!previewMode){setPrototype("");setReview("");}setStage("prototype")}}>下一步</button></div>
+        <div className="stage-actions"><button className="primary-button" disabled={busy || !sections.trim()} onClick={generateDraft}>{busy?"生成中…":"生成 PRD"}</button></div>
       </section>}
       {stage==="prototype" && <section className="panel"><h2>产品原型</h2>{picture}
         <div className="stage-actions">{!previewMode && <button className="quiet-button" disabled={busy} onClick={()=>generateStage("prototype")}>{busy?"绘制中…":prototype?"重新生成":"生成原型"}</button>}
-        <button className="primary-button" disabled={busy} onClick={()=>setStage("technical_review")}>下一步</button></div></section>}
+        <button className="primary-button" disabled={busy} onClick={()=>setStage("prd")}>返回 PRD</button></div></section>}
       {stage==="technical_review" && <section className="panel"><h2>技术质疑</h2>
         {review && <Markdown skipHtml>{review}</Markdown>}
         <div className="stage-actions">{!previewMode && <button className="quiet-button" disabled={busy} onClick={()=>generateStage("technical-review")}>发起质疑</button>}
-        <button className="primary-button" disabled={busy} onClick={generateDraft}>{busy?"处理中…":"生成 PRD"}</button></div></section>}
+        <button className="primary-button" disabled={busy} onClick={()=>setStage("prd")}>返回 PRD</button></div></section>}
       {stage==="prd" && <section className="prd-editor">
-        <div className="bar"><button className="quiet-button" onClick={()=>setEditing(!editing)}>{editing?"预览":"编辑"}</button>
-        <button className="primary-button" onClick={()=>downloadDraft(draft,prototype)}>{prototype?"导出图文包 (.zip)":"导出 Markdown"}</button></div>
-        {editing ? <textarea aria-label="PRD" value={draft} onChange={e=>setDraft(e.target.value)} rows={20}/> :
+        <div className="bar">
+          <button className="quiet-button" disabled={busy || !draft.trim()} onClick={()=>editing ? finishEditing() : setEditing(true)}>{editing?"保存修改":"编辑"}</button>
+          {!editing && <><button className="quiet-button" onClick={()=>setStage("prototype")}>{prototype?"查看原型":"生成原型"}</button>
+          <button className="quiet-button" onClick={()=>setStage("technical_review")}>技术质疑</button></>}
+          {saved===draft && !editing && !previewMode && <span className="form-status">已保存</span>}
+          <button className="primary-button" disabled={!draft.trim()} onClick={()=>downloadDraft(draft,prototype).catch(()=>setError("Word 导出失败"))}>导出 Word</button>
+        </div>
+        {editing ? <textarea aria-label="PRD" value={draft} onChange={e=>{setDraft(e.target.value);setReview("");}} rows={20}/> :
         <article><Markdown skipHtml remarkPlugins={[remarkGfm]} components={{img:()=>null}}>{draft}</Markdown>{prototype && <><h2>产品原型</h2>{picture}</>}</article>}
       </section>}
       {error && <p className="form-error" role="alert">{error}</p>}

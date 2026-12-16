@@ -37,3 +37,19 @@ figure img {display:block;width:100%;border:1px solid var(--line);border-radius:
 .demo-actions {margin-bottom:12px}
 .conversation>.stage-actions,.conversation>.form-error {margin:var(--inset)}
 @media(max-width:540px){.progress-step {font-size:11px;align-content:start}.progress-step button{max-width:4em}.progress-step:nth-child(2) button{max-width:3em}.brand{font-size:16px}.header-link{padding-inline:5px}.app-header{padding-inline:12px}.choices button{padding:9px}.prd-editor textarea{font-size:16px}}
+.page-title.bar {background:transparent;padding-block:24px}
+.page-title label,.record:is(summary) {cursor:pointer}
+.history-tabs {display:flex;gap:24px;margin-top:12px}
+.history-tabs button,.inline-test {background:none;border:none;padding:12px 0;color:#646b76;font-size:14px}
+.history-tabs [aria-pressed=true] {border-bottom:2px solid var(--blue);color:var(--ink);font-weight:600}
+.inline-test {color:var(--blue)}
+.form-actions {flex-wrap:wrap}
+.records {margin:12px 0;padding:0;list-style:none;border:1px solid var(--line);border-radius:12px;background:white}
+.records li {padding:0 20px;overflow-wrap:anywhere;line-height:2}
+.records li+li {border-top:1px solid var(--line)}
+.record {display:flex;align-items:center;justify-content:space-between;padding:16px 0;gap:14px;line-height:1.5;font-size:15px}
+.record strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.record small {color:#646b76;flex-shrink:0}
+.records details[open] strong {white-space:normal}
+.records article {padding-block:24px}
+@media(max-width:570px){.record {display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}}

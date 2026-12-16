@@ -13,7 +13,8 @@ export function SettingsPage() {
   const [apiKey, setApiKey] = useState("");
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
-  const [savedProviderId, setSavedProviderId] = useState("");
+  const current = providers.find(p=>p.purpose===purpose && p.kind===kind && p.model===model && p.base_url===baseUrl);
+  const memoryProvider = providers.find(p=>p.purpose==="memory");
   const [mem0Key, setMem0Key] = useState("");
   const [mem0Status, setMem0Status] = useState("");
   const [intakePrompt, setIntakePrompt] = useState("");
@@ -21,12 +22,14 @@ export function SettingsPage() {
 
   useEffect(() => {
     Promise.all([listProviders(), listPreferences(), getIntakePrompt()])
-      .then(([providerItems, memoryItems, prompt]) => { setProviders(providerItems); setMemories(memoryItems); setIntakePrompt(prompt); })
+      .then(([providerItems, memoryItems, prompt]) => { setProviders(providerItems); const active=providerItems.find(p=>p.purpose==="chat" && p.active); if(active){setModel(active.model);setKind(active.kind);setBaseUrl(active.base_url);} setMemories(memoryItems); setIntakePrompt(prompt); })
       .catch(() => setStatus("无法读取设置"));
   }, []);
 
   function changeKind(value: string) {
-    setKind(value);
+    setStatus(""); setApiKey(""); setKind(value);
+    const saved = providers.find(p=>p.kind===value && p.purpose===purpose);
+    if(saved){setModel(saved.model);setBaseUrl(saved.base_url);return;}
     if (value === "deepseek") { setModel("deepseek-chat"); setBaseUrl("https://api.deepseek.com/v1"); }
     if (value === "openai") { setModel("gpt-5-mini"); setBaseUrl("https://api.openai.com/v1"); }
     if (value === "custom") { setModel(""); setBaseUrl(""); }
@@ -38,7 +41,9 @@ export function SettingsPage() {
   }
 
   function changePurpose(value: "chat" | "embedding" | "rerank") {
-    setPurpose(value);
+    setStatus(""); setApiKey(""); setPurpose(value);
+    const saved = providers.find(p=>p.purpose===value && p.active);
+    if(saved){setModel(saved.model);setBaseUrl(saved.base_url);setKind(saved.kind);return;}
     if (value === "embedding") {
       setKind("tongyi"); setModel("text-embedding-v4"); setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
     } else if (value === "rerank") {
@@ -58,8 +63,7 @@ export function SettingsPage() {
       const saved = await saveProvider({ id: `${purpose}-${kind}-main`, kind, model, base_url: baseUrl, api_key: apiKey, purpose });
       setProviders((items) => [...items.filter((item) => item.id !== saved.id), saved]);
       setApiKey("");
-      setSavedProviderId(saved.id);
-      setStatus("已保存");
+      await verify(saved.id);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "保存失败");
     } finally {
@@ -67,13 +71,13 @@ export function SettingsPage() {
     }
   }
 
-  async function verify(id = savedProviderId) {
+  async function verify(id:string) {
     if (!id) return;
     setSaving(true);
     setStatus("");
     try {
       const verified = await verifyProvider(id);
-      setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
+      setProviders(await listProviders());
       setStatus("已连接");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "连接失败");
@@ -96,7 +100,7 @@ export function SettingsPage() {
     setSaving(true);
     setMem0Status("");
     try {
-      const saved = await saveProvider({ id: "mem0-main", kind: "mem0", model: "mem0", base_url: "https://api.mem0.ai", api_key: mem0Key, purpose: "memory" });
+      const saved = !mem0Key && memoryProvider ? memoryProvider : await saveProvider({ id: "mem0-main", kind: "mem0", model: "mem0", base_url: "https://api.mem0.ai", api_key: mem0Key, purpose: "memory" });
       const verified = await verifyProvider(saved.id);
       setProviders((items) => [...items.filter((item) => item.id !== verified.id), verified]);
       setMem0Key("");
@@ -140,17 +144,18 @@ export function SettingsPage() {
           <label htmlFor="provider-model">模型</label>
           <input id="provider-model" value={model} onChange={(event) => setModel(event.target.value)} required />
           <label htmlFor="provider-key">API Key</label>
-          <input id="provider-key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} required />
-          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">{saving ? "保存中" : "保存"}</button>{savedProviderId && <button className="quiet-button" disabled={saving} type="button" onClick={() => verify()}>测试连接</button>}<span className="form-status" aria-live="polite">{status}</span></div>
+          <input id="provider-key" type="password" autoComplete="new-password" placeholder={current?"已保存密钥":""} value={apiKey} onChange={(event) => {setApiKey(event.target.value);setStatus("");}} required />
+          <div className="form-actions"><button className="primary-button" disabled={saving || !apiKey} type="submit">保存并验证</button>
+          {current && !apiKey && <button className="inline-test" disabled={saving} type="button" onClick={()=>verify(current.id)}>测试连接</button>}
+          <span className="form-status" aria-live="polite">{status || (current?.active && !apiKey ? "已连接" : "")}</span></div>
         </form>
-        {providers.length > 0 && <ul className="plain-list">{providers.map((provider) => <li key={provider.id}><span>{provider.model}</span><span>{provider.active ? provider.purpose === "embedding" ? "检索中" : provider.purpose === "rerank" ? "重排序中" : provider.purpose === "memory" ? "记忆中" : "生成中" : provider.verified ? "已连接" : "未验证"}</span><button className="quiet-button" type="button" disabled={saving} onClick={() => verify(provider.id)}>测试连接</button></li>)}</ul>}
       </section>
       <section className="settings-section" aria-labelledby="mem0-heading">
         <h2 id="mem0-heading">Mem0</h2>
         <form className="settings-form" onSubmit={testMem0}>
           <label htmlFor="mem0-key">Mem0 API Key</label>
-          <input id="mem0-key" type="password" autoComplete="new-password" value={mem0Key} onChange={(event) => setMem0Key(event.target.value)} required />
-          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">测试 Mem0</button><span className="form-status" aria-live="polite">{mem0Status}</span></div>
+          <input id="mem0-key" type="password" autoComplete="new-password" placeholder={memoryProvider?"已保存密钥":""} value={mem0Key} onChange={(event) => setMem0Key(event.target.value)} required={!memoryProvider} />
+          <div className="form-actions"><button className="primary-button" disabled={saving} type="submit">测试 Mem0</button><span className="form-status" aria-live="polite">{mem0Status || (memoryProvider?.active?"已连接":"")}</span></div>
         </form>
       </section>
       <section className="settings-section" aria-labelledby="intake-prompt-heading">

@@ -1,10 +1,13 @@
 "use client";
 
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { downloadDraft } from "../lib/delivery";
 import { ChangeEvent, useEffect, useState } from "react";
 import { HistoryItem, listDocuments, listHistory, uploadDocument, UploadedDocument } from "../lib/agent-client";
 
 export function HistoryPage() {
+  const [library,setLibrary] = useState(false);
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,9 +24,31 @@ export function HistoryPage() {
     const file = event.target.files?.[0];
     if (!file) return;
     setUploading(true); setStatus("");
-    try { const result = await uploadDocument(file); setDocuments((current) => [...current.filter((item) => item.id !== result.id), result]); setStatus(`已上传 ${result.title}`); }
+    try { const result = await uploadDocument(file); setLibrary(true); setDocuments((current) => [...current.filter((item) => item.id !== result.id), result]); setStatus(`已上传 ${result.title}`); }
     catch (error) { setStatus(error instanceof Error ? error.message : "上传失败"); }
     finally { setUploading(false); event.target.value = ""; }
   }
-  return <main className="page-shell"><div className="page-title"><h1>历史 PRD</h1></div><section className="settings-section"><label className="attach-button" htmlFor="history-upload">上传 PRD</label><input className="visually-hidden" id="history-upload" type="file" accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={upload} disabled={uploading} /><span className="form-status" aria-live="polite">{status}</span></section>{loading ? <p className="empty-copy">加载中</p> : <><section className="document-list" aria-label="已上传文档">{documents.map((item) => <div key={item.id}><strong>{item.title}</strong><span>{item.index_status === "vectorized" ? "已解析 · 已向量化" : "已解析 · 关键词检索"}</span></div>)}</section>{items.length === 0 ? <p className="empty-copy">暂无历史 PRD</p> : <ol className="history-list">{items.map((item) => <li key={item.id}><h2>{item.problem}</h2><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("zh-CN")}</time><details><summary>查看 PRD</summary><pre>{item.draft}</pre>{item.prototype_png && <figure><img loading="lazy" alt="产品原型" src={item.prototype_png}/></figure>}<button className="quiet-button" onClick={()=>downloadDraft(item.draft,item.prototype_png ?? "")}>{item.prototype_png?"导出图文包 (.zip)":"导出 Markdown"}</button></details></li>)}</ol>}</>}</main>;
+  return <main className="page-shell">
+    <div className="page-title bar"><h1>历史 PRD</h1>
+      <label className="quiet-button" htmlFor="history-upload">{uploading?"上传中…":"上传 PRD"}</label>
+      <input id="history-upload" className="visually-hidden" type="file" accept=".md,.txt,.docx" onChange={upload} disabled={uploading}/>
+    </div>
+    <div className="history-tabs">
+      <button aria-pressed={!library} onClick={()=>setLibrary(false)}>我的 PRD · {items.length}</button>
+      <button aria-pressed={library} onClick={()=>setLibrary(true)}>上传的资料 · {documents.length}</button>
+    </div>
+    <span className="form-status" role="status">{status}</span>
+    {loading ? <p>加载中…</p> : library ? <ul className="records">
+      {!documents.length && <li>暂无上传资料</li>}
+      {documents.map(doc=><li key={doc.id}><div className="record"><strong>{doc.title}</strong><small>{doc.index_status==="vectorized"?"已向量化":"关键词检索"}</small></div></li>)}
+    </ul> : <ul className="records">
+      {!items.length && <li>暂无生成的 PRD</li>}
+      {items.map(item=><li key={item.id}><details>
+        <summary className="record"><strong>{item.draft.match(/^# +(.+)/m)?.[1] || item.problem}</strong><small>{new Date(item.created_at).toLocaleString("zh-CN")}　⌄</small></summary>
+        <button className="quiet-button" onClick={()=>downloadDraft(item.draft,item.prototype_png ?? "").catch(()=>setStatus("导出失败"))}>导出 Word</button>
+        <article><Markdown skipHtml remarkPlugins={[remarkGfm]} components={{img:()=>null}}>{item.draft}</Markdown>
+        {item.prototype_png && <figure><img loading="lazy" alt="产品原型" src={item.prototype_png}/></figure>}</article>
+      </details></li>)}
+    </ul>}
+  </main>;
 }

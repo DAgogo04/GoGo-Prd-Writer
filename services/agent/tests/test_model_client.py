@@ -27,7 +27,7 @@ def test_openai_compatible_client_uses_selected_provider_and_template():
     assert captured["url"] == "https://ai.company.test/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer secret"
     assert captured["json"]["model"] == "company-model"
-    assert "omit a selling-points section" in captured["json"]["messages"][0]["content"]
+    assert "默认不写卖点" in captured["json"]["messages"][0]["content"]
 
 
 def test_openai_compatible_client_verifies_a_provider_without_returning_the_key():

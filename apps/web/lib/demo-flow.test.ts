@@ -8,6 +8,6 @@ describe("demo flow", () => {
   });
 
   it("lets the preview visit every product stage", () => {
-    expect(demoStages).toEqual(["upload", "history", "template", "prototype", "technical_review", "prd"]);
+    expect(demoStages).toEqual(["upload", "history", "template", "prd", "prototype", "technical_review"]);
   });
 });

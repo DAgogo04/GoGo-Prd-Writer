@@ -1,11 +1,10 @@
 import { it, expect } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
-import { packageDraft, uniqueSources } from "./delivery";
-it("packages edited markdown and relative prototype file",()=>{
- const files=unzipSync(packageDraft("# 修改后",new Uint8Array([137,80])));
- expect(strFromU8(files["PRD.md"])).toContain("# 修改后");
- expect(strFromU8(files["PRD.md"])).toContain("](assets/prototype.png)");
- expect([...files["assets/prototype.png"]]).toEqual([137,80]);
+import { wordDraft, uniqueSources } from "./delivery";
+it("embeds the edited text and PNG inside Word", async()=>{
+ const files=unzipSync(new Uint8Array(await (await wordDraft("# 修改后\n\n- 列表","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB")).arrayBuffer()));
+ expect(strFromU8(files["word/document.xml"])).toContain("修改后");
+ expect(Object.keys(files).some(path=>path.startsWith("word/media/") && path.endsWith(".png"))).toBe(true);
 });
 it("groups repeated retrieval titles",()=>{
  expect(uniqueSources([{title:" A"},{title:"A"},{title:"B"}])).toEqual(["A","B"]);
