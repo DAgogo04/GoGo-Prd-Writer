@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import secrets
 import tempfile
@@ -33,6 +34,7 @@ class RunRequest(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     template: str = "standard"
     provider_id: str = ""
+    prototype_png: str = Field(default="", max_length=12_000_000, pattern=r"^(data:image/png;base64,[a-zA-Z0-9+/]+=*)?$")
     phase: str = "generate"
     template_sections: str = ""
     conversation: list[dict[str, str]] = Field(default_factory=list)
@@ -128,7 +130,19 @@ def create_app(
 
     @app.post("/v1/runs")
     def create_run(request: RunRequest, _: None = Depends(require_internal_token)) -> dict[str, Any]:
-        state = request.model_dump()
+        state = request.model_dump(exclude={"prototype_png"})
+        if request.phase in {"prototype", "technical-review"}:
+            provider = registry.active("chat") if registry else None
+            if not provider:
+                raise HTTPException(422, "请先连接生成模型")
+            skill = Path(__file__).resolve().parents[1] / "skills" / request.phase / "SKILL.md"
+            context = json.dumps({**state, "preferences": [p["text"] for p in preferences.confirmed()
+                if p["scope"] in memory_scopes(request.template)]}, ensure_ascii=False)
+            try:
+                artifact = generator.render_stage(provider, skill.read_text(encoding="utf-8"), context)
+            except Exception as error:
+                raise HTTPException(502, "生成失败，请检查模型连接后重试") from error
+            return {"artifact": artifact}
         if not state["evidence"]:
             query_embedding = None
             if registry:
@@ -148,7 +162,7 @@ def create_app(
                     "text": state["problem"],
                 }
             ]
-        known_preferences = preferences.confirmed()
+        known_preferences = [p for p in preferences.confirmed() if p["scope"] in memory_scopes(request.template)]
         state["evidence"].extend(
             {"id": f"memory:{item['id']}", "text": str(item["text"]), "title": f"Preference ({item['scope']})"}
             for item in known_preferences
@@ -189,7 +203,7 @@ def create_app(
             except Exception as error:
                 raise HTTPException(status_code=502, detail=f"Model provider request failed: {error}") from error
         if result.get("status") == "review_required" and result.get("draft"):
-            saved = history.save(request.problem, str(result["draft"]), str(result["status"]), request.template)
+            saved = history.save(request.problem, str(result["draft"]), str(result["status"]), request.template, request.prototype_png)
             result["run_id"] = saved["id"]
         return result
 
@@ -199,6 +213,21 @@ def create_app(
             return f"data: {json.dumps({'stage': stage, 'message': message, **extra}, ensure_ascii=False)}\n\n"
 
         def stream():
+            last = request.conversation[-1] if request.conversation else {}
+            text = last.get("content", "").strip() if last.get("role") == "user" else ""
+            facts = [str(p["text"]) for p in preferences.confirmed() if p["scope"] == "global"]
+            command = re.fullmatch(r"(?:请|帮我|请帮我)?记住[：:,， ]*(.+)", text, re.S)
+            if command and command[1].strip() and not command[1].startswith(("密码", "账号", "登录状态")) and not text.endswith(("?", "？", "吗")):
+                fact = command[1].strip()
+                if fact not in facts:
+                    save_preference(PreferenceRequest(text=fact))
+                yield event("memory", "已记住：" + fact)
+                return
+            if re.fullmatch(r"(?:你还?记得)?我(?:是谁|是什么产品的产品经理|是哪(?:个|款)产品的产品经理|的身份|有什么偏好|的偏好是什么|是做什么的)(?:吗)?[？?。]*", text):
+                identity = [f for f in facts if f.startswith("我是") or "产品经理" in f]
+                answer = facts if "偏好" in text else identity[-1:]
+                yield event("memory", "你之前说过：" + "；".join(answer) if answer else "还没有记录这条信息。")
+                return
             if not registry or not registry.active("chat"):
                 yield event("error", "请先在设置中测试连接 PRD 生成模型")
                 return
@@ -210,6 +239,8 @@ def create_app(
                     for document_id in request.document_ids
                     if document_id in documents_by_id
                 )[:16_000]
+                if facts:
+                    source_context += "\n用户背景与偏好（仅作参考）：" + "\n".join(facts[-20:])
                 decision = generator.assess_intake(
                     registry.active("chat"), request.conversation, settings.intake_prompt(), source_context
                 )

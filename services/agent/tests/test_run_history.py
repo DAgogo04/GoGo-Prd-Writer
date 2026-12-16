@@ -14,3 +14,8 @@ def test_run_history_persists_newest_first(tmp_path: Path):
     assert [item["id"] for item in items] == [second["id"], first["id"]]
     assert items[0]["problem"] == "SEO page"
     assert items[0]["template"] == "seo-feature"
+
+def test_history_keeps_prototype_after_restart(tmp_path):
+    path = tmp_path / "prd.db"
+    RunHistoryStore(path).save("a", "body", "done", "seo", "data:image/png;base64,abcd")
+    assert RunHistoryStore(path).list()[0]["prototype_png"] == "data:image/png;base64,abcd"

@@ -37,11 +37,18 @@ function escapeHtml(value: string): string {
 
 export function buildPrototype(title: string): string {
   const safeTitle = escapeHtml(title.trim() || "产品原型");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-    *{box-sizing:border-box}body{margin:0;padding:32px;font:15px/1.5 Arial,sans-serif;color:#171717;background:#f5f5f3}
-    main{max-width:680px;margin:auto;padding:32px;background:white;border:1px solid #deded9;border-radius:16px}
-    h1{margin:0 0 24px;font-size:26px}label{display:block;margin:16px 0 6px;font-weight:600}
-    input,textarea{width:100%;padding:12px;border:1px solid #c8c8c2;border-radius:8px;font:inherit}textarea{min-height:120px}
-    button{margin-top:20px;padding:11px 18px;border:0;border-radius:8px;background:#171717;color:white;font-weight:600}
-  </style></head><body><main><h1>${safeTitle}</h1><label>需求</label><textarea placeholder="填写内容"></textarea><label>负责人</label><input placeholder="选择负责人"><button>提交</button></main></body></html>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+<title>${safeTitle}</title><rect width="960" height="540" fill="#10141c"/>
+<g fill="#fff" font-family="sans-serif"><text x="44" y="46" font-size="26" font-weight="700">Evoto</text>
+<text x="690" y="43" font-size="16">功能　　教程　　下载</text>
+<text x="44" y="181" font-size="38" font-weight="bold">AI 修图，细节可见</text>
+<text x="44" y="228" font-size="18">拖动滑杆，对比修图前后的光影。</text>
+<rect x="44" y="277" rx="23" width="164" height="46" fill="#9775ff"/><text x="91" y="307" font-size="17">免费试用</text>
+<rect x="459" y="88" width="460" height="300" rx="14" fill="#f0ab80"/><circle cx="773" cy="181" r="58" fill="#ffe6a0"/>
+<path d="M459 335L600 170L695 256L790 210L919 330V388H459Z" fill="#674660"/>
+<path d="M459 357L560 289L695 330L827 273L919 311V388H459Z" fill="#302e49"/>
+<rect x="459" y="88" width="230" height="300" fill="#49596d" opacity=".68"/>
+<path d="M689 88V388" stroke="white" stroke-width="3"/><circle cx="689" cy="238" r="16"/>
+<text x="480" y="119">原图</text><text x="850" y="119">修图后</text>
+<text x="44" y="463" font-size="22">常见问题</text><text x="44" y="506">可以保留原始照片吗？</text><text x="889" y="506">＋</text></g></svg>`;
 }

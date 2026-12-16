@@ -5,8 +5,9 @@ export type AgentBrief = {
   evidence?: Array<Record<string, unknown>>;
   template?: string;
   provider_id?: string;
-  phase?: "retrieve" | "generate";
+  phase?: "retrieve" | "generate" | "prototype" | "technical-review";
   template_sections?: string;
+  prototype_png?: string;
 };
 
 export type AgentResult = {
@@ -14,6 +15,7 @@ export type AgentResult = {
   questions?: string[];
   next_step?: "collect_requirements" | "human_review";
   draft?: string;
+  artifact?: string;
   evidence_ids?: string[];
 };
 
@@ -21,11 +23,11 @@ export type UploadedDocument = { id: string; title: string; status?: "indexed"; 
 export type ProviderPublic = { id: string; kind: string; model: string; base_url: string; purpose?: "chat" | "embedding" | "rerank" | "memory"; verified?: boolean; active?: boolean };
 export type ProviderInput = ProviderPublic & { api_key: string };
 export type Preference = { id: string; text: string; scope: string; confirmed: boolean };
-export type HistoryItem = { id: string; problem: string; draft: string; status: string; template: string; created_at: string };
+export type HistoryItem = { prototype_png?: string; id: string; problem: string; draft: string; status: string; template: string; created_at: string };
 export type Template = { id: string; name: string; sections: string; format: string; built_in: boolean };
 export type TemplateInput = Pick<Template, "name" | "sections" | "format">;
 export type IntakeEvent = {
-  stage: "intake" | "accept" | "clarify" | "reject" | "retrieval" | "retrieval_complete" | "error";
+  stage: "memory" | "intake" | "accept" | "clarify" | "reject" | "retrieval" | "retrieval_complete" | "error";
   message: string;
   brief?: Record<string, string>;
   sources?: Array<Record<string, unknown>>;
@@ -47,6 +49,7 @@ export async function runAgent(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       problem: brief.problem.trim(),
+      ...(brief.prototype_png ? {prototype_png: brief.prototype_png} : {}),
       users: brief.users.trim(),
       metric: brief.metric.trim(),
       evidence: brief.evidence ?? [],

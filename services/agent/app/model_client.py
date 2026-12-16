@@ -68,3 +68,15 @@ class OpenAICompatibleClient:
         )
         response.raise_for_status()
         return parse_intake_decision(str(response.json()["choices"][0]["message"]["content"]))
+
+    def render_stage(self, provider: ProviderConfig, instruction: str, context: str) -> str:
+        response = self._post(
+            f"{provider.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {provider.api_key}"},
+            json={"model": provider.model, "temperature": 0.2, "messages": [
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": context},
+            ]}, timeout=90,
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"].strip()

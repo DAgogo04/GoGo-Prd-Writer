@@ -22,21 +22,25 @@ class RunHistoryStore:
                 """
             )
 
+            if "prototype_png" not in {r[1] for r in connection.execute("pragma table_info(run_history)")}:
+                connection.execute("alter table run_history add column prototype_png text not null default ''")
+
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
 
-    def save(self, problem: str, draft: str, status: str, template: str) -> dict[str, str]:
+    def save(self, problem: str, draft: str, status: str, template: str, prototype_png: str = "") -> dict[str, str]:
         item = {
             "id": str(uuid4()),
             "problem": problem,
             "draft": draft,
             "status": status,
             "template": template,
+            "prototype_png": prototype_png,
             "created_at": datetime.now(UTC).isoformat(),
         }
         with self._connect() as connection:
             connection.execute(
-                "insert into run_history (id, problem, draft, status, template, created_at) values (?, ?, ?, ?, ?, ?)",
+                "insert into run_history (id, problem, draft, status, template, prototype_png, created_at) values (?, ?, ?, ?, ?, ?, ?)",
                 tuple(item.values()),
             )
         return item
@@ -44,8 +48,8 @@ class RunHistoryStore:
     def list(self, limit: int = 50) -> list[dict[str, str]]:
         with self._connect() as connection:
             rows = connection.execute(
-                "select id, problem, draft, status, template, created_at from run_history order by created_at desc, rowid desc limit ?",
+                "select id, problem, draft, status, template, prototype_png, created_at from run_history order by created_at desc, rowid desc limit ?",
                 (limit,),
             ).fetchall()
-        fields = ("id", "problem", "draft", "status", "template", "created_at")
+        fields = ("id", "problem", "draft", "status", "template", "prototype_png", "created_at")
         return [dict(zip(fields, row, strict=True)) for row in rows]
